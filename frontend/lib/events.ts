@@ -1,0 +1,115 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api } from "./api";
+import type { EventModel, Occurrence, Tag } from "./types";
+
+export interface CostInput {
+  resource_key: "energy" | "money";
+  estimated_amount: string;
+  actual_amount?: string;
+}
+
+export interface EventInput {
+  title: string;
+  description?: string | null;
+  start_at: string;
+  end_at: string;
+  all_day?: boolean;
+  tz?: string;
+  rrule?: string | null;
+  costs: CostInput[];
+  tag_ids: string[];
+}
+
+export function useOccurrences(startISO: string, endISO: string) {
+  return useQuery<Occurrence[]>({
+    queryKey: ["occurrences", startISO, endISO],
+    queryFn: () =>
+      api.get<Occurrence[]>(
+        `/events/occurrences?start=${encodeURIComponent(startISO)}&end=${encodeURIComponent(endISO)}`
+      ),
+  });
+}
+
+export function useEvent(id: string | null) {
+  return useQuery<EventModel>({
+    queryKey: ["event", id],
+    queryFn: () => api.get<EventModel>(`/events/${id}`),
+    enabled: !!id,
+  });
+}
+
+export function useTags() {
+  return useQuery<Tag[]>({ queryKey: ["tags"], queryFn: () => api.get<Tag[]>("/tags") });
+}
+
+// Invalidate everything that depends on event data after a mutation.
+function invalidateEventData(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ["occurrences"] });
+  qc.invalidateQueries({ queryKey: ["aggregates"] });
+}
+
+export function useCreateEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: EventInput) => api.post<EventModel>("/events", input),
+    onSuccess: () => invalidateEventData(qc),
+  });
+}
+
+export function useUpdateEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: EventInput }) =>
+      api.put<EventModel>(`/events/${id}`, input),
+    onSuccess: () => invalidateEventData(qc),
+  });
+}
+
+export function useDeleteEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/events/${id}`),
+    onSuccess: () => invalidateEventData(qc),
+  });
+}
+
+export interface TagInput {
+  name: string;
+  color?: string;
+  kind?: string;
+}
+
+function invalidateTagData(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ["tags"] });
+  // Tag edits/deletes change how events display and aggregate.
+  qc.invalidateQueries({ queryKey: ["occurrences"] });
+  qc.invalidateQueries({ queryKey: ["aggregates"] });
+}
+
+export function useCreateTag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: TagInput) => api.post<Tag>("/tags", input),
+    onSuccess: () => invalidateTagData(qc),
+  });
+}
+
+export function useUpdateTag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: TagInput }) =>
+      api.put<Tag>(`/tags/${id}`, input),
+    onSuccess: () => invalidateTagData(qc),
+  });
+}
+
+export function useDeleteTag() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/tags/${id}`),
+    onSuccess: () => invalidateTagData(qc),
+  });
+}
