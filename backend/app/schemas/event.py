@@ -1,0 +1,106 @@
+"""Event request/response schemas."""
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# Resource keys that the user supplies directly (Time is derived from duration).
+INPUT_RESOURCE_KEYS = ("energy", "money")
+
+
+class CostIn(BaseModel):
+    """An estimated cost for one resource; actual_amount is optional, user-initiated."""
+
+    resource_key: str = Field(pattern="^(energy|money)$")
+    estimated_amount: Decimal
+    actual_amount: Decimal | None = None
+
+    @model_validator(mode="after")
+    def _money_non_negative(self) -> "CostIn":
+        if self.resource_key == "money":
+            if self.estimated_amount < 0:
+                raise ValueError("money cost cannot be negative")
+            if self.actual_amount is not None and self.actual_amount < 0:
+                raise ValueError("money actual cannot be negative")
+        return self
+
+
+class EventBase(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    description: str | None = None
+    start_at: datetime
+    end_at: datetime
+    all_day: bool = False
+    tz: str = "UTC"
+
+    @model_validator(mode="after")
+    def _end_after_start(self) -> "EventBase":
+        if self.end_at < self.start_at:
+            raise ValueError("end_at must be on or after start_at")
+        return self
+
+
+class EventCreate(EventBase):
+    rrule: str | None = Field(default=None, max_length=1024)
+    costs: list[CostIn] = Field(default_factory=list)
+    tag_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class EventUpdate(EventBase):
+    """Full replacement of mutable fields, costs, and tags."""
+
+    rrule: str | None = Field(default=None, max_length=1024)
+    costs: list[CostIn] = Field(default_factory=list)
+    tag_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class CostOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    resource_key: str
+    estimated_amount: Decimal
+    actual_amount: Decimal | None = None
+
+
+class TagRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    color: str
+    kind: str | None = None
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    description: str | None
+    start_at: datetime
+    end_at: datetime
+    all_day: bool
+    tz: str
+    rrule: str | None = None
+    duration_hours: float
+    costs: list[CostOut]
+    tags: list[TagRef]
+
+
+class OccurrenceOut(BaseModel):
+    """A single materialized occurrence of an event within a query window."""
+
+    event_id: uuid.UUID
+    title: str
+    start_at: datetime
+    end_at: datetime
+    duration_hours: float
+    is_recurring: bool
+    costs: list[CostOut]
+    tags: list[TagRef]
+
+
+class CancelOccurrenceIn(BaseModel):
+    occurrence_start: datetime
