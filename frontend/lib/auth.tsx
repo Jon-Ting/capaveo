@@ -1,0 +1,47 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api, ApiError } from "./api";
+import type { User } from "./types";
+
+// Session is derived from the server: /auth/me succeeds only with a valid cookie.
+export function useSession() {
+  return useQuery<User | null>({
+    queryKey: ["session"],
+    queryFn: async () => {
+      try {
+        return await api.get<User>("/auth/me");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return null;
+        throw err;
+      }
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+export function useLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (creds: { email: string; password: string }) =>
+      api.post("/auth/login", creds),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["session"] }),
+  });
+}
+
+export function useRegister() {
+  return useMutation({
+    mutationFn: (creds: { email: string; password: string }) =>
+      api.post("/auth/register", creds),
+  });
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post("/auth/logout"),
+    onSuccess: () => qc.setQueryData(["session"], null),
+  });
+}
