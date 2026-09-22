@@ -1,0 +1,75 @@
+// Relative-within-view color scaling for resource load. No absolute thresholds (V1).
+
+import type { AggregateBucket, ResourceKey } from "./types";
+
+export function amountFor(bucket: AggregateBucket, resource: ResourceKey): number {
+  return Number(bucket.totals[resource]);
+}
+
+/** Max absolute value across buckets for the chosen resource (the scaling anchor). */
+export function maxAbs(buckets: AggregateBucket[], resource: ResourceKey): number {
+  return buckets.reduce((m, b) => Math.max(m, Math.abs(amountFor(b, resource))), 0);
+}
+
+/** Return the UTC date key used by day-level aggregate buckets. */
+export function dateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Map day aggregate periods to colors using one relative scale for the view. */
+export function dayIntensityColors(
+  buckets: AggregateBucket[],
+  resource: ResourceKey
+): Map<string, string> {
+  const max = maxAbs(buckets, resource);
+  return new Map(
+    buckets.map((bucket) => [
+      bucket.period,
+      intensityColor(amountFor(bucket, resource), max, resource),
+    ])
+  );
+}
+
+/**
+ * Color for a value relative to the view's max magnitude.
+ * - time/money: sequential blue, light (low) -> dark (high).
+ * - energy: diverging, negative=restorative green, positive=draining red.
+ * Returns an rgba string; empty/zero -> transparent.
+ */
+export function intensityColor(
+  value: number,
+  max: number,
+  resource: ResourceKey
+): string {
+  if (max === 0 || value === 0) return "transparent";
+  const ratio = Math.min(Math.abs(value) / max, 1);
+  const alpha = 0.15 + ratio * 0.65; // keep text legible
+
+  if (resource === "energy") {
+    return value > 0
+      ? `rgba(211, 51, 51, ${alpha})` // draining
+      : `rgba(45, 160, 90, ${alpha})`; // restorative
+  }
+  // time / money: sequential blue
+  return `rgba(59, 110, 245, ${alpha})`;
+}
+
+export interface LegendStop {
+  label: string;
+  color: string;
+}
+
+/** Legend entries describing the current scale. */
+export function legendStops(max: number, resource: ResourceKey): LegendStop[] {
+  if (resource === "energy") {
+    return [
+      { label: `restorative (−${max})`, color: intensityColor(-max, max, "energy") },
+      { label: "neutral", color: "transparent" },
+      { label: `draining (+${max})`, color: intensityColor(max, max, "energy") },
+    ];
+  }
+  return [
+    { label: "low", color: intensityColor(max * 0.25, max, resource) },
+    { label: "high", color: intensityColor(max, max, resource) },
+  ];
+}
