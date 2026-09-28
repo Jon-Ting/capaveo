@@ -6,9 +6,23 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import aggregates, auth, events, tags
+from app.routers import aggregates, auth, budgets, events, tags
 
 logger = logging.getLogger(__name__)
+
+_DEV_JWT_SECRET = "dev-only-change-me"
+
+
+def check_production_secrets() -> None:
+    """Refuse to run outside dev with the default JWT secret. Never logs the secret."""
+    if not settings.is_dev and settings.jwt_secret == _DEV_JWT_SECRET:
+        raise RuntimeError(
+            f"JWT_SECRET is still the dev default in environment "
+            f"'{settings.environment}'; set a real secret before deploying."
+        )
+
+
+check_production_secrets()
 
 app = FastAPI(title="Capaveo")
 

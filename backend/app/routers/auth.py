@@ -25,7 +25,7 @@ def _set_auth_cookie(response: Response, token: str) -> None:
         value=token,
         httponly=True,
         samesite="lax",
-        secure=False,  # set True behind HTTPS in production
+        secure=settings.auth_cookie_secure,
         max_age=settings.access_token_expire_minutes * 60,
         path="/",
     )

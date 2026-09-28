@@ -16,6 +16,22 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:3000"
+    # Deployment environment; "dev" relaxes prod-only safety checks.
+    environment: str = "dev"
+    # Override the auth-cookie Secure flag; None means "secure unless dev".
+    cookie_secure: bool | None = None
+
+    @property
+    def is_dev(self) -> bool:
+        """True when running in the local development environment."""
+        return self.environment.lower() == "dev"
+
+    @property
+    def auth_cookie_secure(self) -> bool:
+        """Resolve the cookie Secure flag: explicit override, else secure unless dev."""
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return not self.is_dev
 
 
 settings = Settings()
