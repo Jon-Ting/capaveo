@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import aggregates, auth, budgets, events, tags
+from app.routers import aggregates, auth, budgets, calibration, events, tags
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ app.include_router(events.router)
 app.include_router(tags.router)
 app.include_router(aggregates.router)
 app.include_router(budgets.router)
+app.include_router(calibration.router)
 
 
 @app.get("/health")
