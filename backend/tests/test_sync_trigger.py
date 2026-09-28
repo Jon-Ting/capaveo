@@ -7,11 +7,21 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
-from app.models.calendar_connection import CalendarConnection
+from app.models.calendar_connection import (
+    SYNC_STATUS_ERROR,
+    SYNC_STATUS_OK,
+    SYNC_STATUS_RECONNECT_REQUIRED,
+    CalendarConnection,
+)
 from app.models.event import Event
 from app.models.user import User
 from app.routers.calendar_sync import get_google_provider
-from app.services.providers.base import ChangeSet, ExternalEvent, ProviderError
+from app.services.providers.base import (
+    ChangeSet,
+    ExternalEvent,
+    ProviderError,
+    TokenRevokedError,
+)
 
 START = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 END = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
@@ -27,12 +37,15 @@ def _encryption_key(monkeypatch):
 
 
 class _FakeProvider:
-    def __init__(self, change_sets=None, *, fail_list=False):
+    def __init__(self, change_sets=None, *, fail_list=False, revoked=False):
         self._queue = list(change_sets or [])
         self._fail_list = fail_list
+        self._revoked = revoked
         self._n = 0
 
     def list_changes(self, *, refresh_token, calendar_id, sync_token) -> ChangeSet:
+        if self._revoked:
+            raise TokenRevokedError("credential dead", status=400)
         if self._fail_list:
             raise ProviderError("boom")
         if self._queue:
@@ -171,6 +184,64 @@ def test_upstream_failure_is_502(auth_client, db) -> None:
     assert resp.status_code == 502
     # No token material or provider internals leaked.
     assert "token" not in resp.text.lower()
+
+
+def test_success_records_ok_status(auth_client, db) -> None:
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    _use_provider(_FakeProvider([ChangeSet(events=[], next_sync_token="t")]))
+
+    auth_client.post(f"/sync/connections/{conn.id}/sync")
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_OK
+    assert conn.last_sync_error is None
+
+
+def test_transient_failure_records_error_status(auth_client, db) -> None:
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    _use_provider(_FakeProvider(fail_list=True))
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+    assert resp.status_code == 502
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_ERROR
+    assert conn.last_sync_error
+    assert conn.last_error_at is not None
+    # The failure reason is user-safe, never token material.
+    assert "token" not in (conn.last_sync_error or "").lower()
+
+
+def test_revoked_token_flags_reconnect_required(auth_client, db) -> None:
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    _use_provider(_FakeProvider(revoked=True))
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+    assert resp.status_code == 409
+    assert "reconnect" in resp.text.lower()
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_RECONNECT_REQUIRED
+
+
+def test_undecryptable_token_flags_reconnect_required(auth_client, db, monkeypatch) -> None:
+    """A rotated-away key (ciphertext no longer decryptable) forces a reconnect."""
+    import app.services.crypto as crypto
+
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    # Swap the key so the stored ciphertext can't be decrypted anymore.
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setattr(
+        crypto.settings, "sync_token_encryption_key", Fernet.generate_key().decode()
+    )
+    _use_provider(_FakeProvider([ChangeSet(events=[], next_sync_token="t")]))
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+    assert resp.status_code == 409
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_RECONNECT_REQUIRED
 
 
 def test_inbound_then_local_push_summary(auth_client, db) -> None:

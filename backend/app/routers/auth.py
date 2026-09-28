@@ -12,6 +12,7 @@ from app.config import settings
 from app.db import get_db
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenOut, UserOut
+from app.services.rate_limit import auth_rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,12 @@ def _set_auth_cookie(response: Response, token: str) -> None:
     )
 
 
-@router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(auth_rate_limit)],
+)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> User:
     """Create a new user account."""
     existing = db.scalars(select(User).where(User.email == payload.email)).first()
@@ -44,7 +50,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> User:
     return user
 
 
-@router.post("/login", response_model=TokenOut)
+@router.post("/login", response_model=TokenOut, dependencies=[Depends(auth_rate_limit)])
 def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> TokenOut:
     """Authenticate and issue a JWT (also set as an httpOnly cookie)."""
     user = db.scalars(select(User).where(User.email == payload.email)).first()

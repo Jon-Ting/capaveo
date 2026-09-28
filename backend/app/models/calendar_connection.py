@@ -8,6 +8,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
+# last_sync_status values.
+SYNC_STATUS_OK = "ok"
+SYNC_STATUS_ERROR = "error"
+SYNC_STATUS_RECONNECT_REQUIRED = "reconnect_required"
+
 
 class CalendarConnection(Base):
     __tablename__ = "calendar_connections"
@@ -24,6 +29,12 @@ class CalendarConnection(Base):
     # Provider incremental-sync cursor (Google nextSyncToken); null before first sync.
     sync_token: Mapped[str | None] = mapped_column(String(1024), default=None)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Outcome of the most recent sync run: "ok", "error", or "reconnect_required"
+    # (the stored credential is dead — user must reconnect). Null before first sync.
+    last_sync_status: Mapped[str | None] = mapped_column(String(32), default=None)
+    # Short, user-safe reason for the last failure. Never holds token/provider internals.
+    last_sync_error: Mapped[str | None] = mapped_column(String(255), default=None)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

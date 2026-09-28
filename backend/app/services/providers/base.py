@@ -17,6 +17,10 @@ class ProviderError(Exception):
         self.status = status
 
 
+class TokenRevokedError(ProviderError):
+    """The stored OAuth credential is dead (revoked/expired). The user must reconnect."""
+
+
 @dataclass(frozen=True)
 class OAuthResult:
     """Outcome of an OAuth authorization-code exchange."""

@@ -16,6 +16,9 @@ class ConnectionOut(BaseModel):
     external_account: str
     calendar_id: str
     last_synced_at: datetime | None = None
+    last_sync_status: str | None = None
+    last_sync_error: str | None = None
+    last_error_at: datetime | None = None
 
 
 class ConnectStartOut(BaseModel):

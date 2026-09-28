@@ -94,6 +94,31 @@ def test_decrypt_tampered_ciphertext_raises(monkeypatch) -> None:
         crypto.decrypt_token(bytes(tampered))
 
 
+def test_key_rotation_decrypts_old_and_reencrypts_new(monkeypatch) -> None:
+    """A token encrypted under the old key still decrypts once the new key leads."""
+    import app.services.crypto as crypto
+
+    old_key = Fernet.generate_key().decode()
+    new_key = Fernet.generate_key().decode()
+
+    # Encrypt under the old key only.
+    monkeypatch.setattr(crypto.settings, "sync_token_encryption_key", old_key)
+    ciphertext = crypto.encrypt_token("1//refresh")
+
+    # Rotate: new key leads, old key retained for decryption.
+    monkeypatch.setattr(crypto.settings, "sync_token_encryption_key", f"{new_key},{old_key}")
+    assert crypto.decrypt_token(ciphertext) == "1//refresh"
+
+    # A fresh write is encrypted under the new (primary) key: decryptable with
+    # only the new key, no longer with only the old one.
+    reencrypted = crypto.encrypt_token("1//refresh")
+    monkeypatch.setattr(crypto.settings, "sync_token_encryption_key", new_key)
+    assert crypto.decrypt_token(reencrypted) == "1//refresh"
+    monkeypatch.setattr(crypto.settings, "sync_token_encryption_key", old_key)
+    with pytest.raises(crypto.TokenCryptoError):
+        crypto.decrypt_token(reencrypted)
+
+
 # --- Startup guard ---------------------------------------------------------
 
 

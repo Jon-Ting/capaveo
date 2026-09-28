@@ -63,6 +63,8 @@ export function ConnectionsManager() {
   const lastSynced = (c: CalendarConnection) =>
     c.last_synced_at ? new Date(c.last_synced_at).toLocaleString() : "never";
 
+  const needsReconnect = (c: CalendarConnection) => c.last_sync_status === "reconnect_required";
+
   return (
     <div className="card" style={{ marginTop: "1rem" }}>
       <h2 style={{ marginTop: 0 }}>Calendar sync</h2>
@@ -81,13 +83,29 @@ export function ConnectionsManager() {
               <span style={{ color: "var(--muted)" }}> · last synced {lastSynced(c)}</span>
             </span>
             <span style={{ display: "flex", gap: "0.5rem" }}>
-              <button onClick={() => onSync(c.id)} disabled={syncingId === c.id}>
-                {syncingId === c.id ? "Syncing…" : "Sync now"}
-              </button>
+              {needsReconnect(c) ? (
+                <button onClick={onConnect} disabled={connectGoogle.isPending}>
+                  Reconnect
+                </button>
+              ) : (
+                <button onClick={() => onSync(c.id)} disabled={syncingId === c.id}>
+                  {syncingId === c.id ? "Syncing…" : "Sync now"}
+                </button>
+              )}
               <button className="danger" onClick={() => onDisconnect(c.id)}>
                 Disconnect
               </button>
             </span>
+            {needsReconnect(c) && (
+              <p className="error" style={{ width: "100%", margin: "0.25rem 0 0" }}>
+                Google connection expired — reconnect to resume syncing.
+              </p>
+            )}
+            {c.last_sync_status === "error" && c.last_sync_error && (
+              <p style={{ width: "100%", color: "var(--danger, #c0392b)", margin: "0.25rem 0 0" }}>
+                Last sync failed: {c.last_sync_error}
+              </p>
+            )}
             {summaries[c.id] && (
               <p style={{ width: "100%", color: "var(--muted)", margin: "0.25rem 0 0" }}>
                 {summarize(summaries[c.id])}

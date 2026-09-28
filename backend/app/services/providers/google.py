@@ -17,6 +17,7 @@ from app.services.providers.base import (
     ExternalEvent,
     OAuthResult,
     ProviderError,
+    TokenRevokedError,
 )
 from app.services.recurrence import as_utc
 
@@ -169,7 +170,19 @@ class GoogleCalendarProvider:
     def _post_form(self, url: str, data: dict[str, str]) -> dict:
         self._check_host(url)
         resp = self._client.post(url, data=data)
+        # A revoked/expired refresh token surfaces as OAuth "invalid_grant". Treat
+        # it as unrecoverable so the caller can flag the connection for reconnect.
+        if not resp.is_success and self._is_invalid_grant(resp):
+            raise TokenRevokedError("Google credential is no longer valid", status=resp.status_code)
         return self._json_or_raise(resp)
+
+    @staticmethod
+    def _is_invalid_grant(resp: httpx.Response) -> bool:
+        """True when a token-endpoint error is Google's revoked/expired-grant signal."""
+        try:
+            return resp.json().get("error") == "invalid_grant"
+        except ValueError:
+            return False
 
     def _request(
         self,

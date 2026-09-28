@@ -32,7 +32,14 @@ from app.services.crypto import encrypt_token
 from app.services.oauth_state import OAuthStateError, issue_state, verify_state
 from app.services.providers.base import ProviderError
 from app.services.providers.google import GoogleCalendarProvider
-from app.services.sync import DirectionResult, SyncError, SyncSummary, sync_connection
+from app.services.rate_limit import sync_rate_limit
+from app.services.sync import (
+    DirectionResult,
+    ReconnectRequiredError,
+    SyncError,
+    SyncSummary,
+    sync_connection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +167,11 @@ def _summary_out(summary: SyncSummary) -> SyncSummaryOut:
     )
 
 
-@router.post("/connections/{connection_id}/sync", response_model=SyncSummaryOut)
+@router.post(
+    "/connections/{connection_id}/sync",
+    response_model=SyncSummaryOut,
+    dependencies=[Depends(sync_rate_limit)],
+)
 def run_sync(
     connection_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -171,6 +182,13 @@ def run_sync(
     conn = _get_owned_connection(db, user, connection_id)
     try:
         summary = sync_connection(db, user.id, conn, provider)
+    except ReconnectRequiredError as exc:
+        # The stored credential is dead; the user must reconnect Google.
+        logger.warning("Sync needs reconnect for connection %s", conn.id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Google connection expired; please reconnect.",
+        ) from exc
     except SyncError as exc:
         logger.warning("Sync failed for connection %s", conn.id)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Sync failed") from exc

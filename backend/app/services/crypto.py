@@ -1,8 +1,15 @@
-"""Symmetric encryption for OAuth refresh tokens stored at rest (Fernet)."""
+"""Symmetric encryption for OAuth refresh tokens stored at rest (Fernet).
+
+Supports key rotation: `sync_token_encryption_key` may be a comma-separated list
+of Fernet keys. The first key encrypts new tokens; every key can decrypt. To
+rotate, prepend a fresh key, redeploy, then drop the old key once tokens have
+been re-encrypted (any write re-encrypts under the primary key). This avoids
+orphaning stored tokens when the key changes.
+"""
 
 import logging
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from app.config import settings
 
@@ -14,18 +21,26 @@ _DEV_UNSET_KEY = ""
 
 
 class TokenCryptoError(Exception):
-    """Raised when a token cannot be encrypted or decrypted."""
+    """Raised when a token cannot be encrypted or decrypted (e.g. wrong/rotated key)."""
 
 
-def _fernet() -> Fernet:
-    """Build a Fernet from the configured key; raise if unusable."""
-    key = settings.sync_token_encryption_key
-    if key == _DEV_UNSET_KEY:
+def _keys() -> list[str]:
+    """Parse the configured key(s): comma-separated, primary first, blanks dropped."""
+    raw = settings.sync_token_encryption_key
+    if raw == _DEV_UNSET_KEY:
+        raise TokenCryptoError("SYNC_TOKEN_ENCRYPTION_KEY is not configured")
+    return [k.strip() for k in raw.split(",") if k.strip()]
+
+
+def _fernet() -> MultiFernet:
+    """Build a MultiFernet from the configured key(s); raise if unusable."""
+    keys = _keys()
+    if not keys:
         raise TokenCryptoError("SYNC_TOKEN_ENCRYPTION_KEY is not configured")
     try:
-        return Fernet(key.encode("utf-8"))
+        return MultiFernet([Fernet(k.encode("utf-8")) for k in keys])
     except (ValueError, TypeError) as exc:
-        # Never include the key value in the message.
+        # Never include any key value in the message.
         raise TokenCryptoError("SYNC_TOKEN_ENCRYPTION_KEY is not a valid Fernet key") from exc
 
 

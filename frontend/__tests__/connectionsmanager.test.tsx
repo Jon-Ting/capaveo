@@ -21,6 +21,9 @@ const CONN = {
   external_account: "user@gmail.com",
   calendar_id: "primary",
   last_synced_at: null,
+  last_sync_status: null,
+  last_sync_error: null,
+  last_error_at: null,
 };
 
 function emptySummary(overrides = {}) {
@@ -95,5 +98,27 @@ describe("ConnectionsManager", () => {
     fireEvent.click(screen.getByRole("button", { name: /sync now/i }));
 
     expect(await screen.findByText(/sync failed/i)).toBeInTheDocument();
+  });
+
+  it("offers Reconnect (not Sync now) when the credential expired", () => {
+    connectionsData = [
+      { ...CONN, last_sync_status: "reconnect_required", last_sync_error: "credential invalid" },
+    ];
+
+    render(<ConnectionsManager />);
+    expect(screen.getByRole("button", { name: /reconnect/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /sync now/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/reconnect to resume syncing/i)).toBeInTheDocument();
+  });
+
+  it("surfaces the last sync error for a transient failure", () => {
+    connectionsData = [
+      { ...CONN, last_sync_status: "error", last_sync_error: "failed to fetch external changes" },
+    ];
+
+    render(<ConnectionsManager />);
+    expect(screen.getByText(/failed to fetch external changes/i)).toBeInTheDocument();
+    // A transient error still allows a manual retry.
+    expect(screen.getByRole("button", { name: /sync now/i })).toBeInTheDocument();
   });
 });

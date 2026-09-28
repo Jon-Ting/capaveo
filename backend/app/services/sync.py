@@ -16,7 +16,12 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
-from app.models.calendar_connection import CalendarConnection
+from app.models.calendar_connection import (
+    SYNC_STATUS_ERROR,
+    SYNC_STATUS_OK,
+    SYNC_STATUS_RECONNECT_REQUIRED,
+    CalendarConnection,
+)
 from app.models.event import Event
 from app.models.synced_event import SyncedEvent
 from app.repositories.calendar import (
@@ -25,10 +30,12 @@ from app.repositories.calendar import (
     list_synced_events,
 )
 from app.repositories.events import list_events
+from app.services.crypto import TokenCryptoError
 from app.services.providers.base import (
     CalendarProvider,
     ExternalEvent,
     ProviderError,
+    TokenRevokedError,
 )
 from app.services.recurrence import RecurrenceError, as_utc, validate_rrule
 
@@ -42,6 +49,10 @@ _RRULE_MAX = 1024
 
 class SyncError(Exception):
     """Raised when a sync run cannot proceed (mapped to HTTP 502/400)."""
+
+
+class ReconnectRequiredError(SyncError):
+    """The connection's stored credential is dead; the user must reconnect."""
 
 
 @dataclass
@@ -66,6 +77,18 @@ class DirectionResult:
         """Record a skipped item with a human-readable reason."""
         self.skipped += 1
         self.errors.append((ref, reason))
+
+
+def _decrypt_refresh_token(connection: CalendarConnection) -> str:
+    """Decrypt the stored refresh token; a crypto failure means reconnect is required."""
+    from app.services.crypto import decrypt_token
+
+    try:
+        return decrypt_token(connection.encrypted_refresh_token)
+    except TokenCryptoError as exc:
+        # Wrong/rotated key or corrupted ciphertext — the credential is unusable.
+        logger.warning("Cannot decrypt stored token for connection %s", connection.id)
+        raise ReconnectRequiredError("stored credential could not be read") from exc
 
 
 def _validate_external(ext: ExternalEvent) -> None:
@@ -107,15 +130,16 @@ def _pull(
     Returns the provider's next sync token (to be persisted only after the whole
     run succeeds). Bad items are skipped with a reason, never aborting the run.
     """
-    from app.services.crypto import decrypt_token
-
-    refresh_token = decrypt_token(connection.encrypted_refresh_token)
+    refresh_token = _decrypt_refresh_token(connection)
     try:
         change_set = provider.list_changes(
             refresh_token=refresh_token,
             calendar_id=connection.calendar_id,
             sync_token=connection.sync_token,
         )
+    except TokenRevokedError as exc:
+        logger.warning("Inbound fetch: credential revoked for connection %s", connection.id)
+        raise ReconnectRequiredError("credential is no longer valid") from exc
     except ProviderError as exc:
         # Don't leak provider internals/tokens.
         logger.warning("Inbound fetch failed for connection %s", connection.id)
@@ -300,9 +324,7 @@ def _push(
     provider (origin="external") are left alone here so the two directions don't
     echo each other. Cross-side conflict handling arrives in a later slice.
     """
-    from app.services.crypto import decrypt_token
-
-    refresh_token = decrypt_token(connection.encrypted_refresh_token)
+    refresh_token = _decrypt_refresh_token(connection)
 
     _push_local_deletes(db, provider, connection, refresh_token, result)
     _push_local_upserts(db, provider, connection, refresh_token, result)
@@ -331,6 +353,9 @@ def _push_local_deletes(
                 calendar_id=connection.calendar_id,
                 external_uid=mapping.external_uid,
             )
+        except TokenRevokedError as exc:
+            logger.warning("Outbound delete: credential revoked for connection %s", connection.id)
+            raise ReconnectRequiredError("credential is no longer valid") from exc
         except ProviderError as exc:
             logger.warning("Outbound delete failed for mapping %s", mapping.id)
             result.skip(mapping.external_uid, "failed to delete external event")
@@ -364,6 +389,9 @@ def _push_local_upserts(
                 external_uid=external_uid,
                 event=_to_external(event, external_uid),
             )
+        except TokenRevokedError as exc:
+            logger.warning("Outbound upsert: credential revoked for connection %s", connection.id)
+            raise ReconnectRequiredError("credential is no longer valid") from exc
         except ProviderError as exc:
             logger.warning("Outbound upsert failed for event %s", event.id)
             result.skip(str(event.id), "failed to push event")
@@ -413,12 +441,27 @@ def sync_connection(
     try:
         next_token = _pull(db, provider, connection, inbound)
         _push(db, provider, connection, outbound)
-    except SyncError:
+    except ReconnectRequiredError as exc:
         db.rollback()
+        _record_failure(db, connection, SYNC_STATUS_RECONNECT_REQUIRED, str(exc))
+        raise
+    except SyncError as exc:
+        db.rollback()
+        _record_failure(db, connection, SYNC_STATUS_ERROR, str(exc))
         raise
 
     # Advance the cursor and mark success atomically with the reconciled rows.
     connection.sync_token = next_token
     connection.last_synced_at = datetime.now(UTC)
+    connection.last_sync_status = SYNC_STATUS_OK
+    connection.last_sync_error = None
     db.commit()
     return SyncSummary(inbound=inbound, outbound=outbound)
+
+
+def _record_failure(db: Session, connection: CalendarConnection, status: str, reason: str) -> None:
+    """Persist a failure outcome after the run rolled back. Never stores token data."""
+    connection.last_sync_status = status
+    connection.last_sync_error = reason[:255]
+    connection.last_error_at = datetime.now(UTC)
+    db.commit()

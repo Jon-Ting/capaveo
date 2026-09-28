@@ -71,6 +71,16 @@ def db(test_engine) -> Session:
         connection.close()
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """Clear per-instance rate-limit state so counts don't leak across tests."""
+    from app.services.rate_limit import _auth_limiter, _sync_limiter
+
+    _auth_limiter.reset()
+    _sync_limiter.reset()
+    yield
+
+
 @pytest.fixture
 def client(db):
     """TestClient with get_db overridden to the rolled-back test session."""

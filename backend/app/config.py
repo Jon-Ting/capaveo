@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     # value in non-dev (guarded at startup). Empty is the dev-only default.
     sync_token_encryption_key: str = ""
 
+    # Rate limiting (in-process, per-instance). Auth guards login/register by client
+    # IP; sync guards the manual trigger per user. Set a limit to 0 to disable.
+    auth_rate_limit: int = 10  # max attempts...
+    auth_rate_window_seconds: int = 60  # ...per this window, per IP
+    sync_rate_limit: int = 20  # max sync triggers...
+    sync_rate_window_seconds: int = 60  # ...per this window, per user
+
     @field_validator("cookie_secure", mode="before")
     @classmethod
     def _blank_cookie_secure_is_none(cls, v: Any) -> Any:

@@ -107,12 +107,17 @@ export interface BudgetInput {
 }
 
 // Calendar sync (V2). Never carries token material.
+export type SyncStatus = "ok" | "error" | "reconnect_required";
+
 export interface CalendarConnection {
   id: string;
   provider: string;
   external_account: string;
   calendar_id: string;
   last_synced_at: string | null;
+  last_sync_status: SyncStatus | null;
+  last_sync_error: string | null;
+  last_error_at: string | null;
 }
 
 export interface SyncErrorItem {
