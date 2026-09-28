@@ -84,8 +84,9 @@ export function LoadView() {
     return raw === null || raw === undefined ? null : Number(raw);
   };
 
+  // Breached if any budget (global or tag-scoped) is exceeded for this resource.
   const isBreached = (b: AggregateBucket): boolean =>
-    (b.breaches ?? []).some((m) => m.resource_key === resource && m.tag === null);
+    (b.breaches ?? []).some((m) => m.resource_key === resource);
 
   const chartData = rows.map((b) => ({
     period: b.period,
@@ -95,6 +96,7 @@ export function LoadView() {
     breached: isBreached(b),
   }));
   const breachCount = chartData.filter((d) => d.breached).length;
+  const anyBreaches = breachCount > 0;
   const anyActuals = chartData.some((d) => d.actual !== null);
   const showRolling = rollingWindow > 0 && chartData.some((d) => d.rolling !== null);
 
@@ -176,7 +178,7 @@ export function LoadView() {
               <div className="totals-num">{peak.value.toFixed(1)}</div>
               <div className="totals-label">heaviest {granularity} ({peak.period})</div>
             </div>
-            {budgetLimit != null && (
+            {(budgetLimit != null || anyBreaches) && (
               <div>
                 <div className="totals-num" style={{ color: breachCount ? "var(--danger)" : undefined }}>
                   {breachCount}

@@ -39,15 +39,16 @@ export function CalendarView() {
   );
   const max = useMemo(() => maxAbs(buckets ?? [], resource), [buckets, resource]);
 
-  // Day keys whose load breaches a global budget for the selected resource.
+  // Day keys whose load breaches any budget (global or tag-scoped) for the resource.
   const breachedDays = useMemo(() => {
-    const set = new Set<string>();
+    const map = new Map<string, string[]>();
     for (const b of buckets ?? []) {
-      if ((b.breaches ?? []).some((m) => m.resource_key === resource && m.tag === null)) {
-        set.add(b.period);
-      }
+      const tags = (b.breaches ?? [])
+        .filter((m) => m.resource_key === resource)
+        .map((m) => m.tag ?? "overall");
+      if (tags.length) map.set(b.period, tags);
     }
-    return set;
+    return map;
   }, [buckets, resource]);
 
   const calendarEvents = useMemo(
@@ -99,10 +100,11 @@ export function CalendarView() {
           dayCellDidMount={({ date, el }) => {
             const key = dateKey(date);
             el.style.backgroundColor = dayColors.get(key) ?? "";
-            if (breachedDays.has(key)) {
+            const breachedTags = breachedDays.get(key);
+            if (breachedTags) {
               // Flag an over-budget day with a red inset border.
               el.style.boxShadow = "inset 0 0 0 2px #d33333";
-              el.title = "Over budget for the selected resource";
+              el.title = `Over budget: ${breachedTags.join(", ")}`;
             }
           }}
           dateClick={(info) => setModal({ eventId: null, initialStart: info.date.toISOString() })}
