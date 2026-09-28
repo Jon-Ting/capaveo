@@ -37,6 +37,11 @@ const EventImport = dynamic(
   { ssr: false }
 );
 
+const CalibrationPanel = dynamic(
+  () => import("../../components/CalibrationPanel").then((m) => m.CalibrationPanel),
+  { ssr: false }
+);
+
 export default function DashboardPage() {
   return (
     <AuthGuard>
@@ -44,6 +49,7 @@ export default function DashboardPage() {
       <div className="container">
         <LoadView />
         <TagBreakdown />
+        <CalibrationPanel />
         <CalendarView />
         <BudgetManager />
         <TagManager />
