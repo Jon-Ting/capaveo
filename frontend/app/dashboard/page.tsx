@@ -17,6 +17,11 @@ const LoadView = dynamic(
   { ssr: false, loading: () => <p>Loading load…</p> }
 );
 
+const ForecastSummaryPanel = dynamic(
+  () => import("../../components/ForecastSummaryPanel").then((m) => m.ForecastSummaryPanel),
+  { ssr: false, loading: () => <p>Loading forecast…</p> }
+);
+
 const TagBreakdown = dynamic(
   () => import("../../components/TagBreakdown").then((m) => m.TagBreakdown),
   { ssr: false }
@@ -57,6 +62,7 @@ export default function DashboardPage() {
     <AuthGuard>
       <NavBar />
       <div className="container">
+        <ForecastSummaryPanel />
         <LoadView />
         <TagBreakdown />
         <PeopleLoadPanel />

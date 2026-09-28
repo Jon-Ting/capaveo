@@ -106,6 +106,42 @@ export interface BudgetInput {
   tag_id?: string | null;
 }
 
+// Forward capacity forecast. The backend defines the window from its own clock.
+export type ForecastGranularity = "day" | "week" | "month";
+export type ForecastStatus =
+  | "within"
+  | "near"
+  | "over"
+  | "manageable"
+  | "heavy"
+  | "restorative"
+  | "unavailable";
+export type ForecastBasis = "budget" | "baseline" | "unavailable";
+
+export interface ForecastAssessment {
+  resource_key: ResourceKey;
+  status: ForecastStatus;
+  basis: ForecastBasis;
+  tag: string | null;
+  amount: string;
+  anchor: string | null;
+}
+
+export interface ForecastPeriod {
+  period: string;
+  totals: ResourceTotals;
+  assessments: ForecastAssessment[];
+  breaches: BreachMarker[];
+}
+
+export interface ForecastSummary {
+  granularity: ForecastGranularity;
+  start: string;
+  end: string;
+  baseline: ResourceTotals | null;
+  periods: ForecastPeriod[];
+}
+
 // Calendar sync (V2). Never carries token material.
 export type SyncStatus = "ok" | "error" | "reconnect_required";
 

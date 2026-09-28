@@ -37,6 +37,7 @@ export function useRunSync() {
       // A sync can create/update/delete events, so refresh everything derived.
       qc.invalidateQueries({ queryKey: ["occurrences"] });
       qc.invalidateQueries({ queryKey: ["aggregates"] });
+      qc.invalidateQueries({ queryKey: ["forecast"] });
       qc.invalidateQueries({ queryKey: ["connections"] });
     },
   });

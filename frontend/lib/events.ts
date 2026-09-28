@@ -55,6 +55,7 @@ export function useTags() {
 function invalidateEventData(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ["occurrences"] });
   qc.invalidateQueries({ queryKey: ["aggregates"] });
+  qc.invalidateQueries({ queryKey: ["forecast"] });
 }
 
 export function useCreateEvent() {
@@ -105,6 +106,7 @@ function invalidateTagData(qc: ReturnType<typeof useQueryClient>) {
   // Tag edits/deletes change how events display and aggregate.
   qc.invalidateQueries({ queryKey: ["occurrences"] });
   qc.invalidateQueries({ queryKey: ["aggregates"] });
+  qc.invalidateQueries({ queryKey: ["forecast"] });
 }
 
 export function useCreateTag() {

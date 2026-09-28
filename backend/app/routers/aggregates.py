@@ -14,10 +14,12 @@ from app.repositories.budgets import list_budgets
 from app.repositories.events import list_events
 from app.repositories.resource_types import resource_key_map
 from app.schemas.aggregate import AggregateBucket
+from app.schemas.forecast import ForecastSummary
 from app.schemas.people_load import PeopleLoadReport
 from app.services.aggregation import aggregate, apply_rolling
 from app.services.budgets import evaluate_breaches
 from app.services.events import expand_event_occurrences
+from app.services.forecast_summary import build_forecast_summary
 from app.services.people_load import people_load
 
 logger = logging.getLogger(__name__)
@@ -74,6 +76,17 @@ def get_people_load(
     events = list_events(db, user.id)
     occurrences = expand_event_occurrences(db, events, start, end)
     return people_load(occurrences)
+
+
+@router.get("/forecast", response_model=ForecastSummary)
+def get_forecast(
+    granularity: Literal["day", "week", "month"] = "week",
+    periods: int = Query(default=8, ge=1, le=52),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ForecastSummary:
+    """Project upcoming full periods against budgets or the user's recent baseline."""
+    return build_forecast_summary(db, user.id, granularity, periods)
 
 
 def _attach_breaches(buckets, budgets, granularity, key_map) -> None:

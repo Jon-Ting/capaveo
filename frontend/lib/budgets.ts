@@ -13,6 +13,7 @@ export function useBudgets() {
 function invalidateBudgetData(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ["budgets"] });
   qc.invalidateQueries({ queryKey: ["aggregates"] });
+  qc.invalidateQueries({ queryKey: ["forecast"] });
 }
 
 export function useCreateBudget() {
