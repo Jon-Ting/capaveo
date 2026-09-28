@@ -13,14 +13,40 @@ vi.mock("recharts", async () => {
 });
 
 const buckets = [
-  { period: "2026-02-02", totals: { time: "1.0", energy: "-3", money: "0" }, by_tag: null },
-  { period: "2026-02-09", totals: { time: "3.5", energy: "5", money: "0" }, by_tag: null },
+  {
+    period: "2026-02-02",
+    totals: { time: "1.0", energy: "-3", money: "0" },
+    rolling: { time: "1.0", energy: "-3", money: "0" },
+    by_tag: null,
+  },
+  {
+    period: "2026-02-09",
+    totals: { time: "3.5", energy: "5", money: "0" },
+    rolling: { time: "4.5", energy: "2", money: "0" },
+    by_tag: null,
+  },
 ];
 
+let lastRollingWindow: number | null = null;
 vi.mock("../lib/aggregates", () => ({
-  useAggregates: () => ({ data: buckets, isLoading: false }),
+  useAggregates: (
+    _s: string,
+    _e: string,
+    _g: string,
+    _grp: boolean,
+    rollingWindow: number | null
+  ) => {
+    lastRollingWindow = rollingWindow;
+    return { data: buckets, isLoading: false };
+  },
   RESOURCE_LABELS: { time: "Time (hours)", energy: "Energy", money: "Money" },
 }));
+
+vi.mock("../lib/budgets", () => ({
+  useBudgets: () => ({ data: [] }),
+}));
+
+import { fireEvent } from "@testing-library/react";
 
 import { LoadView } from "../components/LoadView";
 
@@ -34,5 +60,27 @@ describe("LoadView", () => {
     expect(screen.getByText(/2026-02-09/)).toBeInTheDocument();
     // Legend describes the scale
     expect(screen.getByText(/scaled to this view/i)).toBeInTheDocument();
+  });
+
+  it("passes the selected rolling window through to the aggregates hook", () => {
+    lastRollingWindow = null;
+    render(<LoadView />);
+    // Default is off -> null.
+    expect(lastRollingWindow).toBeNull();
+    // The "Rolling" select is the third combobox (resource, per, rolling, scale).
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[2], { target: { value: "7" } });
+    expect(lastRollingWindow).toBe(7);
+  });
+
+  it("switches to absolute scale and notes the missing budget in the legend", () => {
+    render(<LoadView />);
+    // Default legend is relative.
+    expect(screen.getByText(/scaled to this view/i)).toBeInTheDocument();
+    // The "Scale" select is the fourth combobox.
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[3], { target: { value: "absolute" } });
+    // No budget mocked -> absolute falls back to view max, with a clear note.
+    expect(screen.getByText(/no budget set/i)).toBeInTheDocument();
   });
 });

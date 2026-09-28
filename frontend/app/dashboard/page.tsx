@@ -27,6 +27,16 @@ const TagManager = dynamic(
   { ssr: false }
 );
 
+const BudgetManager = dynamic(
+  () => import("../../components/BudgetManager").then((m) => m.BudgetManager),
+  { ssr: false }
+);
+
+const EventImport = dynamic(
+  () => import("../../components/EventImport").then((m) => m.EventImport),
+  { ssr: false }
+);
+
 export default function DashboardPage() {
   return (
     <AuthGuard>
@@ -35,7 +45,9 @@ export default function DashboardPage() {
         <LoadView />
         <TagBreakdown />
         <CalendarView />
+        <BudgetManager />
         <TagManager />
+        <EventImport />
       </div>
     </AuthGuard>
   );
