@@ -104,3 +104,14 @@ class OccurrenceOut(BaseModel):
 
 class CancelOccurrenceIn(BaseModel):
     occurrence_start: datetime
+
+
+class ImportRowError(BaseModel):
+    row: int
+    reason: str
+
+
+class ImportSummaryOut(BaseModel):
+    imported: int
+    skipped: int
+    errors: list[ImportRowError]

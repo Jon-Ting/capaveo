@@ -2,8 +2,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api } from "./api";
+import { api, uploadFile } from "./api";
 import type { EventModel, Occurrence, Tag } from "./types";
+
+export interface ImportSummary {
+  imported: number;
+  skipped: number;
+  errors: { row: number; reason: string }[];
+}
 
 export interface CostInput {
   resource_key: "energy" | "money";
@@ -73,6 +79,18 @@ export function useDeleteEvent() {
   return useMutation({
     mutationFn: (id: string) => api.del<void>(`/events/${id}`),
     onSuccess: () => invalidateEventData(qc),
+  });
+}
+
+export function useImportEvents() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => uploadFile<ImportSummary>("/events/import.csv", file),
+    onSuccess: () => {
+      invalidateEventData(qc);
+      // Import may create new tags.
+      qc.invalidateQueries({ queryKey: ["tags"] });
+    },
   });
 }
 

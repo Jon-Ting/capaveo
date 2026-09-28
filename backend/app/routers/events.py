@@ -4,7 +4,7 @@ import logging
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user
@@ -16,9 +16,11 @@ from app.schemas.event import (
     EventCreate,
     EventOut,
     EventUpdate,
+    ImportSummaryOut,
     OccurrenceOut,
 )
 from app.services.csv_export import events_to_csv
+from app.services.csv_import import CsvImportError, import_events_from_csv
 from app.services.events import (
     ValidationError,
     cancel_occurrence,
@@ -72,6 +74,31 @@ def export_csv(db: Session = Depends(get_db), user: User = Depends(get_current_u
         content=csv_text,
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="events.csv"'},
+    )
+
+
+@router.post("/import.csv", response_model=ImportSummaryOut)
+def import_csv(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ImportSummaryOut:
+    """Import events from an uploaded CSV in the export format. Bad rows are skipped."""
+    raw = file.file.read()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="File must be UTF-8 text"
+        ) from exc
+    try:
+        summary = import_events_from_csv(db, user.id, text)
+    except CsvImportError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return ImportSummaryOut(
+        imported=summary.imported,
+        skipped=summary.skipped,
+        errors=[{"row": e.row, "reason": e.reason} for e in summary.errors],
     )
 
 
