@@ -14,9 +14,11 @@ from app.repositories.budgets import list_budgets
 from app.repositories.events import list_events
 from app.repositories.resource_types import resource_key_map
 from app.schemas.aggregate import AggregateBucket
+from app.schemas.people_load import PeopleLoadReport
 from app.services.aggregation import aggregate, apply_rolling
 from app.services.budgets import evaluate_breaches
 from app.services.events import expand_event_occurrences
+from app.services.people_load import people_load
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,23 @@ def get_aggregates(
         for b in buckets:
             b.by_tag = None
     return buckets
+
+
+@router.get("/people-load", response_model=PeopleLoadReport)
+def get_people_load(
+    start: datetime,
+    end: datetime,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PeopleLoadReport:
+    """Rank people-category tags by the resources they consume over the window."""
+    if end < start:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="end must be after start"
+        )
+    events = list_events(db, user.id)
+    occurrences = expand_event_occurrences(db, events, start, end)
+    return people_load(occurrences)
 
 
 def _attach_breaches(buckets, budgets, granularity, key_map) -> None:

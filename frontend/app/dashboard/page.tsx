@@ -47,6 +47,11 @@ const CalibrationPanel = dynamic(
   { ssr: false }
 );
 
+const PeopleLoadPanel = dynamic(
+  () => import("../../components/PeopleLoadPanel").then((m) => m.PeopleLoadPanel),
+  { ssr: false }
+);
+
 export default function DashboardPage() {
   return (
     <AuthGuard>
@@ -54,6 +59,7 @@ export default function DashboardPage() {
       <div className="container">
         <LoadView />
         <TagBreakdown />
+        <PeopleLoadPanel />
         <CalibrationPanel />
         <CalendarView />
         <BudgetManager />
