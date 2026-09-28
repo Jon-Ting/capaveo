@@ -11,12 +11,35 @@ class ResourceTotals(BaseModel):
     money: Decimal
 
 
+class ActualTotals(BaseModel):
+    """Logged-actual totals for user-entered resources.
+
+    A resource is None when no occurrence in the bucket logged an actual for it
+    (absent, not zero), so variance is only reported where actuals exist. Time is
+    derived from duration and has no separate actual.
+    """
+
+    energy: Decimal | None = None
+    money: Decimal | None = None
+
+
+class ResourceVariance(BaseModel):
+    """Actual minus estimated, per user-entered resource; None where no actual logged."""
+
+    energy: Decimal | None = None
+    money: Decimal | None = None
+
+
 class TagBreakdown(BaseModel):
     tag: str
     totals: ResourceTotals
+    actual: ActualTotals | None = None
+    variance: ResourceVariance | None = None
 
 
 class AggregateBucket(BaseModel):
     period: str
     totals: ResourceTotals
+    actual: ActualTotals | None = None
+    variance: ResourceVariance | None = None
     by_tag: list[TagBreakdown] | None = None

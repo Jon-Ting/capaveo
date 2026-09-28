@@ -8,6 +8,18 @@ function tb(tag: string, time: string, energy: string, money: string) {
   return { tag, totals: { time, energy, money } };
 }
 
+function tbWithActual(
+  tag: string,
+  energy: string,
+  energyActual: string | null
+) {
+  return {
+    tag,
+    totals: { time: "0", energy, money: "0" },
+    actual: { energy: energyActual, money: null },
+  };
+}
+
 describe("rollupByTag", () => {
   it("sums each tag across buckets and sorts by |energy|", () => {
     const buckets: AggregateBucket[] = [
@@ -34,6 +46,23 @@ describe("rollupByTag", () => {
       rollupByTag([{ period: "w", totals: { time: "0", energy: "0", money: "0" }, by_tag: null }])
     ).toEqual([]);
   });
+
+  it("computes energy variance only where an actual was logged", () => {
+    const buckets: AggregateBucket[] = [
+      {
+        period: "w1",
+        totals: { time: "0", energy: "0", money: "0" },
+        by_tag: [tbWithActual("Family", "5", "7"), tbWithActual("Work", "3", null)],
+      },
+    ];
+    const rows = rollupByTag(buckets);
+    const byTag = Object.fromEntries(rows.map((r) => [r.tag, r]));
+    expect(byTag.Family.energyActual).toBe(7);
+    expect(byTag.Family.energyVariance).toBe(2); // 7 - 5
+    // Work logged no actual -> absent, not zero.
+    expect(byTag.Work.energyActual).toBeNull();
+    expect(byTag.Work.energyVariance).toBeNull();
+  });
 });
 
 // Component render with mocked aggregates.
@@ -43,7 +72,13 @@ vi.mock("../lib/aggregates", () => ({
       {
         period: "w1",
         totals: { time: "0", energy: "0", money: "0" },
-        by_tag: [{ tag: "Family", totals: { time: "3", energy: "8", money: "15" } }],
+        by_tag: [
+          {
+            tag: "Family",
+            totals: { time: "3", energy: "8", money: "15" },
+            actual: { energy: "10", money: null },
+          },
+        ],
       },
     ],
     isLoading: false,
@@ -54,11 +89,13 @@ vi.mock("../lib/aggregates", () => ({
 import { TagBreakdown } from "../components/TagBreakdown";
 
 describe("TagBreakdown component", () => {
-  it("renders a row per tag with totals", () => {
+  it("renders a row per tag with totals and energy variance", () => {
     render(<TagBreakdown />);
     expect(screen.getByRole("heading", { name: /load by tag/i })).toBeInTheDocument();
     expect(screen.getByText("Family")).toBeInTheDocument();
     expect(screen.getByText("8.0")).toBeInTheDocument(); // energy
     expect(screen.getByText("15.00")).toBeInTheDocument(); // money
+    // Energy variance = actual(10) - estimated(8) = +2.0
+    expect(screen.getByText("+2.0")).toBeInTheDocument();
   });
 });

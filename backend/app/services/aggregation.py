@@ -4,11 +4,20 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from app.schemas.aggregate import AggregateBucket, ResourceTotals, TagBreakdown
+from app.schemas.aggregate import (
+    ActualTotals,
+    AggregateBucket,
+    ResourceTotals,
+    ResourceVariance,
+    TagBreakdown,
+)
 from app.schemas.event import OccurrenceOut
 
 Granularity = str  # one of: day, week, month, year
 VALID_GRANULARITIES = ("day", "week", "month", "year")
+
+# User-entered resources that carry an estimated/actual pair (time is derived).
+ACTUAL_RESOURCE_KEYS = ("energy", "money")
 
 
 def bucket_key(dt: datetime, granularity: Granularity) -> str:
@@ -31,12 +40,42 @@ def _empty_totals() -> dict[str, Decimal]:
     return {"time": Decimal("0"), "energy": Decimal("0"), "money": Decimal("0")}
 
 
-def _add_occurrence(totals: dict[str, Decimal], occ: OccurrenceOut) -> None:
-    """Add a single occurrence's resources into a running totals dict."""
-    totals["time"] += Decimal(str(occ.duration_hours))
-    for cost in occ.costs:
-        if cost.resource_key in ("energy", "money"):
-            totals[cost.resource_key] += cost.estimated_amount
+def _empty_actuals() -> dict[str, Decimal | None]:
+    """Actuals start absent (None) and become numeric only once one is logged."""
+    return {"energy": None, "money": None}
+
+
+class _Accumulator:
+    """Running estimated totals plus presence-aware actual totals for one bucket."""
+
+    def __init__(self) -> None:
+        self.totals = _empty_totals()
+        self.actuals = _empty_actuals()
+
+    def add(self, occ: OccurrenceOut) -> None:
+        self.totals["time"] += Decimal(str(occ.duration_hours))
+        for cost in occ.costs:
+            key = cost.resource_key
+            if key not in ACTUAL_RESOURCE_KEYS:
+                continue
+            self.totals[key] += cost.estimated_amount
+            if cost.actual_amount is not None:
+                current = self.actuals[key]
+                self.actuals[key] = cost.actual_amount + (current or Decimal("0"))
+
+    def resource_totals(self) -> ResourceTotals:
+        return ResourceTotals(**self.totals)
+
+    def actual_totals(self) -> ActualTotals:
+        return ActualTotals(**self.actuals)
+
+    def variance(self) -> ResourceVariance:
+        """Actual minus estimated per resource; None where no actual was logged."""
+        out: dict[str, Decimal | None] = {}
+        for key in ACTUAL_RESOURCE_KEYS:
+            actual = self.actuals[key]
+            out[key] = None if actual is None else actual - self.totals[key]
+        return ResourceVariance(**out)
 
 
 def aggregate(
@@ -44,40 +83,47 @@ def aggregate(
     granularity: Granularity,
     group_by_tag: bool = False,
 ) -> list[AggregateBucket]:
-    """Group occurrences into period buckets with per-resource totals.
+    """Group occurrences into period buckets with per-resource estimated/actual totals.
 
-    When group_by_tag is set, each bucket also carries a per-tag breakdown.
-    An occurrence with multiple tags contributes to each of its tags; an
-    untagged occurrence is grouped under the '(untagged)' label.
+    Each bucket carries estimated totals, logged-actual totals (absent where no actual
+    was logged), and the estimated-vs-actual variance. When group_by_tag is set, each
+    bucket also carries a per-tag breakdown; an occurrence with multiple tags contributes
+    to each of its tags, and an untagged occurrence is grouped under '(untagged)'.
     """
     if granularity not in VALID_GRANULARITIES:
         raise ValueError(f"Unknown granularity: {granularity}")
 
-    buckets: dict[str, dict[str, Decimal]] = defaultdict(_empty_totals)
-    tag_buckets: dict[str, dict[str, dict[str, Decimal]]] = defaultdict(
-        lambda: defaultdict(_empty_totals)
-    )
+    buckets: dict[str, _Accumulator] = defaultdict(_Accumulator)
+    tag_buckets: dict[str, dict[str, _Accumulator]] = defaultdict(lambda: defaultdict(_Accumulator))
 
     for occ in occurrences:
         key = bucket_key(occ.start_at, granularity)
-        _add_occurrence(buckets[key], occ)
+        buckets[key].add(occ)
         if group_by_tag:
             labels = [t.name for t in occ.tags] or ["(untagged)"]
             for label in labels:
-                _add_occurrence(tag_buckets[key][label], occ)
+                tag_buckets[key][label].add(occ)
 
     result: list[AggregateBucket] = []
     for key in sorted(buckets):
+        acc = buckets[key]
         breakdown = None
         if group_by_tag:
             breakdown = [
-                TagBreakdown(tag=label, totals=ResourceTotals(**tag_buckets[key][label]))
+                TagBreakdown(
+                    tag=label,
+                    totals=tag_buckets[key][label].resource_totals(),
+                    actual=tag_buckets[key][label].actual_totals(),
+                    variance=tag_buckets[key][label].variance(),
+                )
                 for label in sorted(tag_buckets[key])
             ]
         result.append(
             AggregateBucket(
                 period=key,
-                totals=ResourceTotals(**buckets[key]),
+                totals=acc.resource_totals(),
+                actual=acc.actual_totals(),
+                variance=acc.variance(),
                 by_tag=breakdown,
             )
         )

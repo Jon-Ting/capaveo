@@ -36,6 +36,7 @@ export function TagBreakdown() {
               <th>Tag</th>
               <th>Time (h)</th>
               <th>Energy</th>
+              <th>Energy variance</th>
               <th>Money</th>
             </tr>
           </thead>
@@ -46,6 +47,14 @@ export function TagBreakdown() {
                 <td>{r.time.toFixed(1)}</td>
                 <td style={{ color: r.energy < 0 ? "var(--accent)" : "var(--danger)" }}>
                   {r.energy.toFixed(1)}
+                </td>
+                <td
+                  style={{ color: "var(--muted)" }}
+                  title="Logged actual minus estimated; blank until you log actuals"
+                >
+                  {r.energyVariance === null
+                    ? "—"
+                    : `${r.energyVariance > 0 ? "+" : ""}${r.energyVariance.toFixed(1)}`}
                 </td>
                 <td>{r.money.toFixed(2)}</td>
               </tr>
