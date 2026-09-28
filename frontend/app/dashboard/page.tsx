@@ -37,6 +37,11 @@ const EventImport = dynamic(
   { ssr: false }
 );
 
+const ConnectionsManager = dynamic(
+  () => import("../../components/ConnectionsManager").then((m) => m.ConnectionsManager),
+  { ssr: false }
+);
+
 const CalibrationPanel = dynamic(
   () => import("../../components/CalibrationPanel").then((m) => m.CalibrationPanel),
   { ssr: false }
@@ -54,6 +59,7 @@ export default function DashboardPage() {
         <BudgetManager />
         <TagManager />
         <EventImport />
+        <ConnectionsManager />
       </div>
     </AuthGuard>
   );

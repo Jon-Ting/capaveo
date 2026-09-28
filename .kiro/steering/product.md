@@ -33,10 +33,18 @@ category, then use per-tag aggregation to see the time/energy/money that categor
 - Cloud-hosted, authenticated, single real user, but schema keyed by user_id so it is
   **multi-user-ready**. No sharing/teams.
 
-## Explicitly deferred to V2+
-Cumulative/rolling load across periods; hard budgets and overload alerts; calendar
-import/sync (Google/Apple/Outlook); holiday calendars; CSV import; per-occurrence
-recurrence field overrides; sharing/teams; xlsx; user-tuned absolute color thresholds;
+## V2 (in progress)
+V2 is officially open. In scope for V2: cumulative/rolling load across periods; hard
+budgets and overload alerts; user-tuned absolute color thresholds; estimated-vs-actual
+variance; CSV import; **calendar import/sync** — two-way, **Google first** (Microsoft and
+Apple on the same abstraction later), **last-writer-wins** conflict resolution, **manual
+(endpoint-triggered) sync** for now with background automation deferred. See
+`.kiro/specs/v2-calendar-sync/`.
+
+## Still deferred (V2+/later)
+Background/scheduled calendar sync, workers, and webhooks; Microsoft/Apple sync providers;
+per-field conflict merge; syncing resource costs to/from external calendars; holiday
+calendars; per-occurrence recurrence field overrides; sharing/teams; xlsx;
 estimation-calibration analytics.
 
 ## Non-negotiable

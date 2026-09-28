@@ -25,7 +25,7 @@ def parse_exdates(exdates: str | None) -> set[datetime]:
     for raw in exdates.split(","):
         raw = raw.strip()
         if raw:
-            result.add(_as_utc(datetime.fromisoformat(raw)))
+            result.add(as_utc(datetime.fromisoformat(raw)))
     return result
 
 
@@ -36,7 +36,7 @@ def serialize_exdates(dates: set[datetime]) -> str | None:
     return ",".join(sorted(d.isoformat() for d in dates))
 
 
-def _as_utc(dt: datetime) -> datetime:
+def as_utc(dt: datetime) -> datetime:
     """Normalize to timezone-aware UTC for consistent comparison."""
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
@@ -56,9 +56,9 @@ def expand_occurrences(
     Non-recurring events yield at most their single start. Recurring events are
     expanded from the rule, minus any cancelled (EXDATE) occurrences.
     """
-    win_start = _as_utc(window_start)
-    win_end = _as_utc(window_end)
-    start = _as_utc(dtstart)
+    win_start = as_utc(window_start)
+    win_end = as_utc(window_end)
+    start = as_utc(dtstart)
 
     if rrule is None:
         return [start] if win_start <= start <= win_end else []
@@ -67,4 +67,4 @@ def expand_occurrences(
     rule = rrulestr(rrule, dtstart=start)
     # between() is inclusive on both ends.
     occurrences = rule.between(win_start, win_end, inc=True)
-    return [_as_utc(occ) for occ in occurrences if _as_utc(occ) not in cancelled]
+    return [as_utc(occ) for occ in occurrences if as_utc(occ) not in cancelled]

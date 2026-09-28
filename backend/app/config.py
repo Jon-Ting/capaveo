@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     # Override the auth-cookie Secure flag; None means "secure unless dev".
     cookie_secure: bool | None = None
 
+    # Calendar sync (V2) — Google OAuth. Empty in dev when not connecting a real
+    # calendar. Referenced by key name only; never logged.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/sync/google/callback"
+    # Fernet key for encrypting stored OAuth refresh tokens at rest. Must be a real
+    # value in non-dev (guarded at startup). Empty is the dev-only default.
+    sync_token_encryption_key: str = ""
+
     @field_validator("cookie_secure", mode="before")
     @classmethod
     def _blank_cookie_secure_is_none(cls, v: Any) -> Any:

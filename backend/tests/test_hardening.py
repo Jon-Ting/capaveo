@@ -54,10 +54,19 @@ def test_startup_guard_allows_default_secret_in_dev(monkeypatch) -> None:
 
 
 def test_startup_guard_allows_real_secret_in_prod(monkeypatch) -> None:
+    from cryptography.fernet import Fernet
+
     import app.main as main
 
     monkeypatch.setattr(
-        main, "settings", _settings(environment="production", jwt_secret="a-real-long-secret")
+        main,
+        "settings",
+        _settings(
+            environment="production",
+            jwt_secret="a-real-long-secret",
+            # Sync's encryption key is also required in non-dev (see check_production_secrets).
+            sync_token_encryption_key=Fernet.generate_key().decode(),
+        ),
     )
     check_production_secrets()  # must not raise
 

@@ -105,3 +105,30 @@ export interface BudgetInput {
   limit_amount: string;
   tag_id?: string | null;
 }
+
+// Calendar sync (V2). Never carries token material.
+export interface CalendarConnection {
+  id: string;
+  provider: string;
+  external_account: string;
+  calendar_id: string;
+  last_synced_at: string | null;
+}
+
+export interface SyncErrorItem {
+  ref: string;
+  reason: string;
+}
+
+export interface DirectionSummary {
+  created: number;
+  updated: number;
+  deleted: number;
+  skipped: number;
+  errors: SyncErrorItem[];
+}
+
+export interface SyncSummary {
+  inbound: DirectionSummary;
+  outbound: DirectionSummary;
+}
