@@ -1,8 +1,9 @@
 """ORM models. Import all here so Alembic autogenerate sees them."""
 
+from app.models.budget import Budget
 from app.models.event import Event, EventCost
 from app.models.resource_type import ResourceType
 from app.models.tag import Tag, event_tag
 from app.models.user import User
 
-__all__ = ["User", "ResourceType", "Event", "EventCost", "Tag", "event_tag"]
+__all__ = ["User", "ResourceType", "Event", "EventCost", "Tag", "event_tag", "Budget"]

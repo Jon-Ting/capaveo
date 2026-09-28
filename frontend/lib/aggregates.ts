@@ -12,13 +12,23 @@ export function useAggregates(
   endISO: string,
   granularity: Granularity,
   groupByTag = false,
-  rollingWindow: number | null = null
+  rollingWindow: number | null = null,
+  includeBreaches = false
 ) {
   const q = new URLSearchParams({ start: startISO, end: endISO, granularity });
   if (groupByTag) q.set("group_by", "tag");
   if (rollingWindow != null) q.set("rolling_window", String(rollingWindow));
+  if (includeBreaches) q.set("include_breaches", "true");
   return useQuery<AggregateBucket[]>({
-    queryKey: ["aggregates", startISO, endISO, granularity, groupByTag, rollingWindow],
+    queryKey: [
+      "aggregates",
+      startISO,
+      endISO,
+      granularity,
+      groupByTag,
+      rollingWindow,
+      includeBreaches,
+    ],
     queryFn: () => api.get<AggregateBucket[]>(`/aggregates?${q.toString()}`),
   });
 }

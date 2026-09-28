@@ -4,6 +4,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
+from app.schemas.budget_breach import BreachMarker
+
 
 class ResourceTotals(BaseModel):
     time: Decimal
@@ -46,3 +48,5 @@ class AggregateBucket(BaseModel):
     # None unless a rolling window was requested.
     rolling: ResourceTotals | None = None
     by_tag: list[TagBreakdown] | None = None
+    # Budget breaches for this period; None unless breach evaluation was requested.
+    breaches: list[BreachMarker] | None = None

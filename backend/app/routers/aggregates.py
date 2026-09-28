@@ -10,9 +10,12 @@ from sqlalchemy.orm import Session
 from app.auth.deps import get_current_user
 from app.db import get_db
 from app.models.user import User
+from app.repositories.budgets import list_budgets
 from app.repositories.events import list_events
+from app.repositories.resource_types import resource_key_map
 from app.schemas.aggregate import AggregateBucket
 from app.services.aggregation import aggregate, apply_rolling
+from app.services.budgets import evaluate_breaches
 from app.services.events import expand_event_occurrences
 
 logger = logging.getLogger(__name__)
@@ -27,17 +30,38 @@ def get_aggregates(
     granularity: Literal["day", "week", "month", "year"] = "week",
     group_by: Literal["tag"] | None = Query(default=None),
     rolling_window: int | None = Query(default=None, ge=1, le=365),
+    include_breaches: bool = Query(default=False),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[AggregateBucket]:
-    """Sum time/energy/money per period; optionally break down by tag or add rolling totals."""
+    """Sum time/energy/money per period; optionally break down by tag, add rolling totals,
+    or flag budget breaches."""
     if end < start:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="end must be after start"
         )
     events = list_events(db, user.id)
     occurrences = expand_event_occurrences(db, events, start, end)
-    buckets = aggregate(occurrences, granularity, group_by_tag=(group_by == "tag"))
+    # Tag-scoped budgets need the per-tag breakdown to evaluate against.
+    budgets = list_budgets(db, user.id) if include_breaches else []
+    need_tags = group_by == "tag" or any(b.tag_id is not None for b in budgets)
+    buckets = aggregate(occurrences, granularity, group_by_tag=need_tags)
     if rolling_window is not None:
         buckets = apply_rolling(buckets, rolling_window)
+    if include_breaches and budgets:
+        _attach_breaches(buckets, budgets, granularity, resource_key_map(db))
+    # Suppress the by_tag breakdown if it was only computed for breach evaluation.
+    if need_tags and group_by != "tag":
+        for b in buckets:
+            b.by_tag = None
     return buckets
+
+
+def _attach_breaches(buckets, budgets, granularity, key_map) -> None:
+    """Group flat breach markers by period and attach them to their buckets."""
+    markers = evaluate_breaches(buckets, budgets, granularity, key_map)
+    by_period: dict[str, list] = {}
+    for m in markers:
+        by_period.setdefault(m.period, []).append(m)
+    for bucket in buckets:
+        bucket.breaches = by_period.get(bucket.period)

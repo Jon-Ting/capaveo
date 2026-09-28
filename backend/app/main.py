@@ -39,6 +39,7 @@ app.include_router(auth.router)
 app.include_router(events.router)
 app.include_router(tags.router)
 app.include_router(aggregates.router)
+app.include_router(budgets.router)
 
 
 @app.get("/health")
