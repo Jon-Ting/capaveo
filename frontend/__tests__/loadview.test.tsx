@@ -12,7 +12,7 @@ vi.mock("recharts", async () => {
   };
 });
 
-const buckets = [
+const defaultBuckets = [
   {
     period: "2026-02-02",
     totals: { time: "1.0", energy: "-3", money: "0" },
@@ -27,7 +27,11 @@ const buckets = [
   },
 ];
 
+// Mutable module state so individual tests can vary the aggregate/budget mocks.
+let mockBuckets: unknown[] = defaultBuckets;
+let mockBudgets: unknown[] = [];
 let lastRollingWindow: number | null = null;
+
 vi.mock("../lib/aggregates", () => ({
   useAggregates: (
     _s: string,
@@ -37,20 +41,28 @@ vi.mock("../lib/aggregates", () => ({
     rollingWindow: number | null
   ) => {
     lastRollingWindow = rollingWindow;
-    return { data: buckets, isLoading: false };
+    return { data: mockBuckets, isLoading: false };
   },
   RESOURCE_LABELS: { time: "Time (hours)", energy: "Energy", money: "Money" },
 }));
 
 vi.mock("../lib/budgets", () => ({
-  useBudgets: () => ({ data: [] }),
+  useBudgets: () => ({ data: mockBudgets }),
 }));
 
 import { fireEvent } from "@testing-library/react";
 
+import { beforeEach } from "vitest";
+
 import { LoadView } from "../components/LoadView";
 
 describe("LoadView", () => {
+  beforeEach(() => {
+    // Reset mutable mock state between tests.
+    mockBuckets = defaultBuckets;
+    mockBudgets = [];
+  });
+
   it("renders totals and heaviest-period summary for energy", () => {
     render(<LoadView />);
     expect(screen.getByRole("heading", { name: /resource load/i })).toBeInTheDocument();
@@ -82,5 +94,32 @@ describe("LoadView", () => {
     fireEvent.change(selects[3], { target: { value: "absolute" } });
     // No budget mocked -> absolute falls back to view max, with a clear note.
     expect(screen.getByText(/no budget set/i)).toBeInTheDocument();
+  });
+
+  it("counts tag-scoped breaches even with no global budget", () => {
+    // A tag-scoped energy breach in one period; no global (untagged) budget exists.
+    mockBuckets = [
+      {
+        period: "2026-02-02",
+        totals: { time: "1.0", energy: "8", money: "0" },
+        by_tag: null,
+        breaches: [
+          { period: "2026-02-02", resource_key: "energy", tag: "Family", limit: "3", actual: "8", overage: "5" },
+        ],
+      },
+      {
+        period: "2026-02-09",
+        totals: { time: "1.0", energy: "1", money: "0" },
+        by_tag: null,
+        breaches: null,
+      },
+    ];
+    mockBudgets = [
+      { id: "b1", resource_key: "energy", granularity: "week", limit_amount: "3", tag_id: "t1" },
+    ];
+    render(<LoadView />);
+    // One period over budget, surfaced even though there's no global budget line.
+    expect(screen.getByText("1")).toBeInTheDocument();
+    expect(screen.getByText(/over budget/i)).toBeInTheDocument();
   });
 });
