@@ -26,6 +26,10 @@ services:
       DATABASE_URL: postgresql+psycopg://app:app@db:5432/app
       JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
       CORS_ORIGINS: http://localhost:3000
+      # Local dev defaults: "dev" keeps the cookie non-Secure over http://localhost
+      # and skips the JWT-secret guard. Override both when deploying to a real host.
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
     ports:
       - "8000:8000"
     # Apply migrations, then serve — so a single `docker compose up` is enough.

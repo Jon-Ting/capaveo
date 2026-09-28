@@ -31,6 +31,13 @@ def test_cookie_secure_explicit_override_wins() -> None:
     assert _settings(environment="production", cookie_secure=False).auth_cookie_secure is False
 
 
+def test_blank_cookie_secure_treated_as_unset() -> None:
+    # An empty env value (e.g. compose passing COOKIE_SECURE with no value) must not
+    # crash; it falls back to the environment-derived default.
+    assert _settings(environment="dev", cookie_secure="").auth_cookie_secure is False
+    assert _settings(environment="production", cookie_secure="   ").auth_cookie_secure is True
+
+
 def test_startup_guard_trips_on_default_secret_in_prod(monkeypatch) -> None:
     import app.main as main
 
