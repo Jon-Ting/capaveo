@@ -51,13 +51,57 @@ export interface ResourceTotals {
   money: string;
 }
 
+// Logged-actual totals; a resource is null when no actual was logged (absent, not zero).
+export interface ActualTotals {
+  energy: string | null;
+  money: string | null;
+}
+
+// Actual minus estimated per resource; null where no actual was logged.
+export interface ResourceVariance {
+  energy: string | null;
+  money: string | null;
+}
+
 export interface TagBreakdown {
   tag: string;
   totals: ResourceTotals;
+  actual?: ActualTotals | null;
+  variance?: ResourceVariance | null;
+}
+
+export interface BreachMarker {
+  period: string;
+  resource_key: ResourceKey;
+  tag: string | null;
+  limit: string;
+  actual: string;
+  overage: string;
 }
 
 export interface AggregateBucket {
   period: string;
   totals: ResourceTotals;
+  actual?: ActualTotals | null;
+  variance?: ResourceVariance | null;
+  // Trailing-window running totals; null unless a rolling window was requested.
+  rolling?: ResourceTotals | null;
   by_tag: TagBreakdown[] | null;
+  // Budget breaches for this period; null unless breach evaluation was requested.
+  breaches?: BreachMarker[] | null;
+}
+
+export interface Budget {
+  id: string;
+  resource_key: ResourceKey;
+  granularity: "day" | "week" | "month" | "year";
+  limit_amount: string;
+  tag_id: string | null;
+}
+
+export interface BudgetInput {
+  resource_key: ResourceKey;
+  granularity: "day" | "week" | "month" | "year";
+  limit_amount: string;
+  tag_id?: string | null;
 }
