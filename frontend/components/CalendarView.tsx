@@ -30,7 +30,7 @@ export function CalendarView() {
   const [win] = useState(defaultWindow);
   const [resource, setResource] = useState<ResourceKey>("energy");
   const { data: occurrences, isLoading } = useOccurrences(win.start, win.end);
-  const { data: buckets } = useAggregates(win.start, win.end, "day");
+  const { data: buckets } = useAggregates(win.start, win.end, "day", false, null, true);
   const [modal, setModal] = useState<ModalState | null>(null);
 
   const dayColors = useMemo(
@@ -38,6 +38,17 @@ export function CalendarView() {
     [buckets, resource]
   );
   const max = useMemo(() => maxAbs(buckets ?? [], resource), [buckets, resource]);
+
+  // Day keys whose load breaches a global budget for the selected resource.
+  const breachedDays = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of buckets ?? []) {
+      if ((b.breaches ?? []).some((m) => m.resource_key === resource && m.tag === null)) {
+        set.add(b.period);
+      }
+    }
+    return set;
+  }, [buckets, resource]);
 
   const calendarEvents = useMemo(
     () =>
@@ -86,7 +97,13 @@ export function CalendarView() {
           events={calendarEvents}
           selectable
           dayCellDidMount={({ date, el }) => {
-            el.style.backgroundColor = dayColors.get(dateKey(date)) ?? "";
+            const key = dateKey(date);
+            el.style.backgroundColor = dayColors.get(key) ?? "";
+            if (breachedDays.has(key)) {
+              // Flag an over-budget day with a red inset border.
+              el.style.boxShadow = "inset 0 0 0 2px #d33333";
+              el.title = "Over budget for the selected resource";
+            }
           }}
           dateClick={(info) => setModal({ eventId: null, initialStart: info.date.toISOString() })}
           eventClick={(info) =>
