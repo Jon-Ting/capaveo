@@ -128,3 +128,23 @@ def aggregate(
             )
         )
     return result
+
+
+def apply_rolling(buckets: list[AggregateBucket], window: int) -> list[AggregateBucket]:
+    """Set each bucket's `rolling` to the sum of the trailing `window` buckets.
+
+    Operates over bucket counts (trailing N buckets at the chosen granularity), so the
+    computation is granularity-agnostic. Sign is preserved (energy stays signed). Buckets
+    are assumed sorted by period, as returned by `aggregate`.
+    """
+    if window < 1:
+        raise ValueError("rolling window must be >= 1")
+    for i, bucket in enumerate(buckets):
+        window_slice = buckets[max(0, i - window + 1) : i + 1]
+        rolled = _empty_totals()
+        for b in window_slice:
+            rolled["time"] += b.totals.time
+            rolled["energy"] += b.totals.energy
+            rolled["money"] += b.totals.money
+        bucket.rolling = ResourceTotals(**rolled)
+    return buckets

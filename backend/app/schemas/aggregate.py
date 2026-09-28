@@ -42,4 +42,7 @@ class AggregateBucket(BaseModel):
     totals: ResourceTotals
     actual: ActualTotals | None = None
     variance: ResourceVariance | None = None
+    # Trailing-window running totals (sum over the last N buckets, this one included).
+    # None unless a rolling window was requested.
+    rolling: ResourceTotals | None = None
     by_tag: list[TagBreakdown] | None = None
