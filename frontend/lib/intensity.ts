@@ -54,6 +54,26 @@ export function intensityColor(
   return `rgba(59, 110, 245, ${alpha})`;
 }
 
+export type ScalingMode = "relative" | "absolute";
+
+/**
+ * Choose the color-scale anchor (the value that maps to full intensity).
+ * - relative: the view's own max magnitude (default V1 behavior).
+ * - absolute: a fixed anchor — the budget limit when one exists, else fall back
+ *   to the relative view max so the calendar still renders sensibly (no error).
+ */
+export function scalingAnchor(
+  buckets: AggregateBucket[],
+  resource: ResourceKey,
+  mode: ScalingMode,
+  budgetLimit: number | null
+): number {
+  if (mode === "absolute" && budgetLimit != null && budgetLimit > 0) {
+    return budgetLimit;
+  }
+  return maxAbs(buckets, resource);
+}
+
 export interface LegendStop {
   label: string;
   color: string;

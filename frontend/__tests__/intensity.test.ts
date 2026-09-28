@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { amountFor, intensityColor, legendStops, maxAbs } from "../lib/intensity";
+import {
+  amountFor,
+  intensityColor,
+  legendStops,
+  maxAbs,
+  scalingAnchor,
+} from "../lib/intensity";
 import type { AggregateBucket } from "../lib/types";
 
 function bucket(time: string, energy: string, money: string): AggregateBucket {
@@ -44,5 +50,23 @@ describe("intensity", () => {
     const stops = legendStops(8, "energy");
     expect(stops.map((s) => s.label).join(" ")).toMatch(/restorative/);
     expect(stops.map((s) => s.label).join(" ")).toMatch(/draining/);
+  });
+});
+
+describe("scalingAnchor", () => {
+  const rows = [bucket("0", "4", "0"), bucket("0", "10", "0")];
+
+  it("relative mode uses the view max magnitude (unchanged default)", () => {
+    expect(scalingAnchor(rows, "energy", "relative", 20)).toBe(10);
+    expect(scalingAnchor(rows, "energy", "relative", null)).toBe(10);
+  });
+
+  it("absolute mode anchors to the budget limit", () => {
+    expect(scalingAnchor(rows, "energy", "absolute", 20)).toBe(20);
+  });
+
+  it("absolute mode falls back to view max when no budget exists (no error)", () => {
+    expect(scalingAnchor(rows, "energy", "absolute", null)).toBe(10);
+    expect(scalingAnchor(rows, "energy", "absolute", 0)).toBe(10);
   });
 });
