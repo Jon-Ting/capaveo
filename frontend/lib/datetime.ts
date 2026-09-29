@@ -9,7 +9,15 @@ export function isoToLocalInput(iso: string): string {
   )}:${pad(d.getMinutes())}`;
 }
 
-/** datetime-local value -> ISO UTC string. */
+/**
+ * datetime-local value -> ISO UTC string.
+ *
+ * The local wall-clock the user typed is converted to UTC for storage. Day
+ * attribution downstream is by UTC calendar day (see lib/intensity.ts dateKey
+ * and backend services/aggregation.py bucket_key), so for users far from UTC a
+ * late-night local event can be attributed to the adjacent UTC day. Known
+ * limitation, accepted for now.
+ */
 export function localInputToIso(local: string): string {
   return new Date(local).toISOString();
 }
