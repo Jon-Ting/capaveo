@@ -42,6 +42,9 @@ export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.post("/auth/logout"),
-    onSuccess: () => qc.setQueryData(["session"], null),
+    // Empty the entire cache so no previous user's data (events, costs, budgets,
+    // tags, people-load, connections) survives logout. Per-user isolation is a
+    // non-negotiable product rule. The login screen then refetches a fresh session.
+    onSuccess: () => qc.clear(),
   });
 }
