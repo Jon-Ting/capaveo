@@ -85,6 +85,15 @@ describe("ForecastSummaryPanel", () => {
     expect(lastPeriods).toBe(12);
   });
 
+  it("explains the Signal and Anchor jargon so a first-time user can read the table", () => {
+    render(<ForecastSummaryPanel />);
+    const hint = screen.getByText(/is what that load is compared against/i);
+    expect(hint).toHaveTextContent(/Signal/);
+    expect(hint).toHaveTextContent(/Anchor/);
+    expect(hint).toHaveTextContent(/budget/i);
+    expect(hint).toHaveTextContent(/recent average/i);
+  });
+
   it("shows an empty state when every upcoming bucket is zero", () => {
     mockSummary = { ...SUMMARY, periods: SUMMARY.periods.map((period) => ({ ...period, totals: { time: "0", energy: "0", money: "0" } })) };
     render(<ForecastSummaryPanel />);

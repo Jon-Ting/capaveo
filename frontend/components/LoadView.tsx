@@ -5,6 +5,7 @@ import {
   Bar,
   Cell,
   ComposedChart,
+  LabelList,
   Legend,
   Line,
   ReferenceLine,
@@ -13,41 +14,72 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import type { LabelProps } from "recharts";
 
 import { RESOURCE_LABELS, useAggregates, type Granularity } from "../lib/aggregates";
 import { useBudgets } from "../lib/budgets";
+import { useDateRange } from "../lib/dateRange";
+import { formatEnergy, formatHours, formatMoney } from "../lib/format";
+import { formatPeriod } from "../lib/period";
 import {
   amountFor,
   intensityColor,
   legendStops,
   scalingAnchor,
+  swatchColor,
   type ScalingMode,
 } from "../lib/intensity";
 import type { AggregateBucket, ResourceKey } from "../lib/types";
+import { Loading } from "./Loading";
+import { QueryError } from "./QueryState";
+import { RangeControls } from "./RangeControls";
 
 const RESOURCES: ResourceKey[] = ["time", "energy", "money"];
+
+// Capitalize a select-option label while leaving its underlying value untouched.
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// Format a load value in its resource's units (money -> currency, time ->
+// hours, energy -> score) so the same value reads consistently everywhere.
+function formatResource(resource: ResourceKey, value: number): string {
+  if (resource === "money") return formatMoney(value);
+  if (resource === "time") return formatHours(value);
+  return formatEnergy(value);
+}
 const GRANULARITIES: Granularity[] = ["day", "week", "month", "year"];
 // Rolling window is expressed in trailing buckets at the current granularity.
 const ROLLING_OPTIONS = [
-  { label: "off", value: 0 },
+  { label: "Off", value: 0 },
   { label: "3", value: 3 },
   { label: "7", value: 7 },
 ];
 
-function defaultWindow() {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 3, 1);
-  return { start: start.toISOString(), end: end.toISOString() };
+// A non-color cue for over-budget bars: a ⚠ marker drawn above the bar, so a
+// breach is perceivable without relying on the red outline alone (WCAG 1.4.1).
+function BreachMarker(props: LabelProps) {
+  const { x, y, width, value } = props;
+  if (!value || x == null || width == null || y == null) return null;
+  const cx = Number(x) + Number(width) / 2;
+  return (
+    <text
+      x={cx}
+      y={Number(y) - 4}
+      textAnchor="middle"
+      fontSize={12}
+      fill="var(--danger, #d33333)"
+    >
+      ⚠
+    </text>
+  );
 }
 
 export function LoadView() {
-  const [win] = useState(defaultWindow);
+  const win = useDateRange();
   const [resource, setResource] = useState<ResourceKey>("energy");
   const [granularity, setGranularity] = useState<Granularity>("week");
   const [rollingWindow, setRollingWindow] = useState(0);
   const [scaleMode, setScaleMode] = useState<ScalingMode>("relative");
-  const { data: buckets, isLoading } = useAggregates(
+  const { data: buckets, isLoading, isError, refetch } = useAggregates(
     win.start,
     win.end,
     granularity,
@@ -88,21 +120,34 @@ export function LoadView() {
   const isBreached = (b: AggregateBucket): boolean =>
     (b.breaches ?? []).some((m) => m.resource_key === resource);
 
-  const chartData = rows.map((b) => ({
-    period: b.period,
-    value: amountFor(b, resource),
-    actual: actualFor(b),
-    rolling: rollingFor(b),
-    breached: isBreached(b),
-  }));
+  const chartData = rows.map((b) => {
+    const breached = isBreached(b);
+    return {
+      period: b.period,
+      value: amountFor(b, resource),
+      actual: actualFor(b),
+      rolling: rollingFor(b),
+      breached,
+      // Drives the visible ⚠ marker on over-budget bars (non-color cue).
+      breachMark: breached ? "⚠" : "",
+    };
+  });
   const breachCount = chartData.filter((d) => d.breached).length;
   const anyBreaches = breachCount > 0;
   const anyActuals = chartData.some((d) => d.actual !== null);
   const showRolling = rollingWindow > 0 && chartData.some((d) => d.rolling !== null);
+  // Spell out the rolling window in the current granularity's units so a
+  // first-time user reads "last 3 weeks" rather than a bare "rolling (3)".
+  const rollingLabel = `rolling avg (last ${rollingWindow} ${granularity}s)`;
 
   const total = chartData.reduce((s, r) => s + r.value, 0);
+  // "Heaviest" means the most demanding/draining period, so pick the largest
+  // actual load (max by value), not by magnitude. For signed energy that's the
+  // most positive (draining) bucket — a strongly negative (restorative) period
+  // must never be reported as heaviest. Time/money are non-negative, so
+  // max-by-value equals max-by-magnitude there.
   const peak = chartData.reduce(
-    (best, r) => (Math.abs(r.value) > Math.abs(best.value) ? r : best),
+    (best, r) => (r.value > best.value ? r : best),
     { period: "—", value: 0 }
   );
 
@@ -111,6 +156,7 @@ export function LoadView() {
       <div className="load-header">
         <h2 style={{ margin: 0 }}>Resource load</h2>
         <div className="load-controls">
+          <RangeControls />
           <label className="inline-label">
             Resource
             <select
@@ -132,7 +178,7 @@ export function LoadView() {
             >
               {GRANULARITIES.map((g) => (
                 <option key={g} value={g}>
-                  {g}
+                  {capitalize(g)}
                 </option>
               ))}
             </select>
@@ -142,6 +188,7 @@ export function LoadView() {
             <select
               value={rollingWindow}
               onChange={(e) => setRollingWindow(Number(e.target.value))}
+              title={`Trailing average over the last N ${granularity}s. "3" means the last 3 ${granularity}s.`}
             >
               {ROLLING_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -156,26 +203,28 @@ export function LoadView() {
               value={scaleMode}
               onChange={(e) => setScaleMode(e.target.value as ScalingMode)}
             >
-              <option value="relative">relative</option>
-              <option value="absolute">absolute</option>
+              <option value="relative">Relative</option>
+              <option value="absolute">Absolute</option>
             </select>
           </label>
         </div>
       </div>
 
       {isLoading ? (
-        <p>Loading load…</p>
+        <Loading />
+      ) : isError ? (
+        <QueryError message="Couldn't load resource data." onRetry={refetch} />
       ) : rows.length === 0 ? (
         <p style={{ color: "var(--muted)" }}>No events in this window yet.</p>
       ) : (
         <>
           <div className="totals-row">
             <div>
-              <div className="totals-num">{total.toFixed(1)}</div>
+              <div className="totals-num">{formatResource(resource, total)}</div>
               <div className="totals-label">total {resource}</div>
             </div>
             <div>
-              <div className="totals-num">{peak.value.toFixed(1)}</div>
+              <div className="totals-num">{formatResource(resource, peak.value)}</div>
               <div className="totals-label">heaviest {granularity} ({peak.period})</div>
             </div>
             {(budgetLimit != null || anyBreaches) && (
@@ -188,12 +237,33 @@ export function LoadView() {
             )}
           </div>
 
-          <div style={{ width: "100%", height: 260 }}>
+          {showRolling && (
+            <p className="hint">
+              Rolling shows a trailing average over the last {rollingWindow} {granularity}s.
+            </p>
+          )}
+
+          <div
+            style={{ width: "100%", height: 260 }}
+            role="img"
+            aria-label={
+              `Resource load chart. Total ${resource}: ${formatResource(resource, total)}. ` +
+              `Heaviest ${granularity} ${peak.period}: ${formatResource(resource, peak.value)}. ` +
+              `${chartData.length} ${granularity}s shown.`
+            }
+          >
             <ResponsiveContainer>
               <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
-                <XAxis dataKey="period" tick={{ fontSize: 11 }} />
+                <XAxis
+                  dataKey="period"
+                  tick={{ fontSize: 11 }}
+                  tickFormatter={(p: string) => formatPeriod(p, granularity)}
+                />
                 <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
+                <Tooltip
+                  labelFormatter={(p) => formatPeriod(String(p), granularity)}
+                  formatter={(value: number | string) => formatResource(resource, Number(value))}
+                />
                 {(anyActuals || showRolling) && <Legend />}
                 <ReferenceLine y={0} stroke="#999" />
                 {budgetLimit != null && (
@@ -201,7 +271,11 @@ export function LoadView() {
                     y={budgetLimit}
                     stroke="#d33333"
                     strokeDasharray="4 3"
-                    label={{ value: `budget ${budgetLimit}`, position: "right", fontSize: 10 }}
+                    label={{
+                      value: `budget ${formatResource(resource, budgetLimit)}`,
+                      position: "right",
+                      fontSize: 10,
+                    }}
                   />
                 )}
                 <Bar dataKey="value" name="estimated">
@@ -213,6 +287,9 @@ export function LoadView() {
                       strokeWidth={d.breached ? 2 : undefined}
                     />
                   ))}
+                  {anyBreaches && (
+                    <LabelList dataKey="breachMark" content={BreachMarker} />
+                  )}
                 </Bar>
                 {anyActuals && (
                   <Bar dataKey="actual" name="actual" fill="#666" fillOpacity={0.55} />
@@ -221,7 +298,7 @@ export function LoadView() {
                   <Line
                     type="monotone"
                     dataKey="rolling"
-                    name={`rolling (${rollingWindow})`}
+                    name={rollingLabel}
                     stroke="#111"
                     strokeWidth={2}
                     dot={false}
@@ -231,23 +308,59 @@ export function LoadView() {
             </ResponsiveContainer>
           </div>
 
+          <table className="sr-only">
+            <caption>
+              {`Resource load (${resource}) per ${granularity}`}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">{granularity}</th>
+                <th scope="col">estimated {resource}</th>
+                {anyActuals && <th scope="col">actual {resource}</th>}
+                {showRolling && <th scope="col">{rollingLabel}</th>}
+                {anyBreaches && <th scope="col">over budget</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {chartData.map((d) => (
+                <tr key={d.period}>
+                  <th scope="row">{d.period}</th>
+                  <td>{formatResource(resource, d.value)}</td>
+                  {anyActuals && (
+                    <td>{d.actual === null ? "—" : formatResource(resource, d.actual)}</td>
+                  )}
+                  {showRolling && (
+                    <td>{d.rolling === null ? "—" : formatResource(resource, d.rolling)}</td>
+                  )}
+                  {anyBreaches && <td>{d.breached ? "yes" : "no"}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
           <div className="legend">
             {legendStops(Math.round(max), resource).map((s) => (
               <span key={s.label} className="legend-item">
                 <span
                   className="legend-swatch"
-                  style={{ background: s.color === "transparent" ? "#eee" : s.color }}
+                  style={{ background: swatchColor(s.color) }}
                 />
                 {s.label}
               </span>
             ))}
             <span className="legend-note">
               {scaleMode === "absolute" && budgetLimit != null
-                ? `scaled to budget (${budgetLimit})`
+                ? `scaled to budget (${formatResource(resource, budgetLimit)})`
                 : scaleMode === "absolute"
                   ? "absolute (no budget set — using view max)"
                   : "scaled to this view"}
             </span>
+            {anyBreaches && (
+              <span className="legend-item">
+                <span aria-hidden="true">⚠</span>
+                over budget
+              </span>
+            )}
           </div>
         </>
       )}

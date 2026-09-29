@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 // Recharts' ResponsiveContainer needs a size; stub it to a fixed box.
@@ -26,6 +26,14 @@ describe("CalibrationPanel", () => {
     mockLoading = false;
     render(<CalibrationPanel />);
     expect(screen.getByText(/not enough data yet/i)).toBeInTheDocument();
+  });
+
+  it("shows the shared loading indicator while fetching", () => {
+    mockReport = null;
+    mockLoading = true;
+    render(<CalibrationPanel />);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Loading…");
   });
 
   it("renders per-resource bias with an over/under label", () => {
@@ -59,9 +67,17 @@ describe("CalibrationPanel", () => {
     mockLoading = false;
     render(<CalibrationPanel />);
     expect(screen.getByText("under-estimating")).toBeInTheDocument();
-    expect(screen.getByText("+3.0")).toBeInTheDocument();
+    // +3.0 appears in both the per-resource table and the sr-only tag-bias table.
+    expect(screen.getAllByText("+3.0").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("60%")).toBeInTheDocument();
     // Per-tag chart heading appears when tag energy bias exists.
     expect(screen.getByText(/energy bias by tag/i)).toBeInTheDocument();
+    // The tag-bias chart is a labelled image tied to an equivalent data table.
+    const chart = screen.getByRole("img", { name: /average energy estimation error by tag/i });
+    expect(chart).toHaveAttribute("aria-describedby", "calibration-tag-bias-table");
+    const table = document.getElementById("calibration-tag-bias-table")!;
+    expect(table).toBeInTheDocument();
+    expect(within(table).getByText("Family")).toBeInTheDocument();
+    expect(within(table).getByText("+3.0")).toBeInTheDocument();
   });
 });

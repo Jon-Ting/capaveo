@@ -94,8 +94,14 @@ describe("TagBreakdown component", () => {
     expect(screen.getByRole("heading", { name: /load by tag/i })).toBeInTheDocument();
     expect(screen.getByText("Family")).toBeInTheDocument();
     expect(screen.getByText("8.0")).toBeInTheDocument(); // energy
-    expect(screen.getByText("15.00")).toBeInTheDocument(); // money
+    expect(screen.getByText("$15.00")).toBeInTheDocument(); // money
     // Energy variance = actual(10) - estimated(8) = +2.0
     expect(screen.getByText("+2.0")).toBeInTheDocument();
+  });
+
+  it("frames itself as the full view and points to the people-category slice below", () => {
+    render(<TagBreakdown />);
+    expect(screen.getByText(/across every tag/i)).toBeInTheDocument();
+    expect(screen.getByText(/who's draining you/i)).toBeInTheDocument();
   });
 });

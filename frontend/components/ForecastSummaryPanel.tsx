@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { formatEnergy, formatHours, formatMoney } from "../lib/format";
 import { useForecastSummary } from "../lib/forecast";
 import type {
   ForecastAssessment,
@@ -10,9 +11,14 @@ import type {
   ForecastStatus,
   ResourceKey,
 } from "../lib/types";
+import { Loading } from "./Loading";
+import { QueryError } from "./QueryState";
 
 const GRANULARITIES: ForecastGranularity[] = ["day", "week", "month"];
 const PERIOD_OPTIONS = [4, 8, 12];
+
+// Capitalize a select-option label while leaving its underlying value untouched.
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const RESOURCE_LABELS: Record<ResourceKey, string> = {
   time: "Time",
   energy: "Energy",
@@ -55,17 +61,25 @@ function assessmentLabel(assessment: ForecastAssessment): string {
   return `${RESOURCE_LABELS[assessment.resource_key]} ${assessment.status}${tag}`;
 }
 
+// Format a resource value with the right units (time -> hours, money ->
+// currency, energy -> score) so amounts and anchors read consistently.
+function formatResource(resource: ResourceKey, value: number): string {
+  if (resource === "money") return formatMoney(value);
+  if (resource === "time") return formatHours(value);
+  return formatEnergy(value);
+}
+
 function anchorLabel(assessment: ForecastAssessment): string {
   if (assessment.anchor === null) return "No recent scheduled baseline yet.";
   const prefix = assessment.basis === "budget" ? "Budget" : "Recent average";
-  return `${prefix}: ${Number(assessment.anchor).toFixed(1)}`;
+  return `${prefix}: ${formatResource(assessment.resource_key, Number(assessment.anchor))}`;
 }
 
 export function ForecastSummaryPanel() {
   const [granularity, setGranularity] = useState<ForecastGranularity>("week");
   const [periods, setPeriods] = useState(8);
   const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
-  const { data, isLoading } = useForecastSummary(granularity, periods);
+  const { data, isLoading, isError, refetch } = useForecastSummary(granularity, periods);
   const forecastPeriods = data?.periods ?? [];
   const selected =
     forecastPeriods.find((period) => period.period === selectedPeriod) ?? forecastPeriods[0];
@@ -92,7 +106,7 @@ export function ForecastSummaryPanel() {
             >
               {GRANULARITIES.map((option) => (
                 <option key={option} value={option}>
-                  {option}
+                  {capitalize(option)}
                 </option>
               ))}
             </select>
@@ -117,7 +131,9 @@ export function ForecastSummaryPanel() {
       </div>
 
       {isLoading ? (
-        <p>Loading forecast…</p>
+        <Loading />
+      ) : isError ? (
+        <QueryError message="Couldn't load the forecast." onRetry={refetch} />
       ) : !data || !hasScheduledLoad(forecastPeriods) ? (
         <p style={{ color: "var(--muted)" }}>
           No scheduled load in the next {periods} {granularity}s yet.
@@ -159,24 +175,31 @@ export function ForecastSummaryPanel() {
               <h3 style={{ marginBottom: "0.5rem" }}>{selected.period}</h3>
               <div className="totals-row">
                 <div>
-                  <div className="totals-num">{Number(selected.totals.time).toFixed(1)}</div>
+                  <div className="totals-num">{formatHours(Number(selected.totals.time))}</div>
                   <div className="totals-label">hours</div>
                 </div>
                 <div>
-                  <div className="totals-num">{Number(selected.totals.energy).toFixed(1)}</div>
+                  <div className="totals-num">{formatEnergy(Number(selected.totals.energy))}</div>
                   <div className="totals-label">energy</div>
                 </div>
                 <div>
-                  <div className="totals-num">{Number(selected.totals.money).toFixed(2)}</div>
+                  <div className="totals-num">{formatMoney(Number(selected.totals.money))}</div>
                   <div className="totals-label">money</div>
                 </div>
               </div>
+              <p className="hint">
+                <strong>Signal</strong> is the resource and how its load looks. <strong>Anchor</strong>{" "}
+                is what that load is compared against — your budget, or your recent average when no
+                budget is set.
+              </p>
               <table className="breakdown">
                 <thead>
                   <tr>
-                    <th>Signal</th>
-                    <th>Load</th>
-                    <th>Anchor</th>
+                    <th title="The resource (time, energy or money) and its status.">Signal</th>
+                    <th title="Scheduled load for this period.">Load</th>
+                    <th title="What the load is compared against: your budget, or your recent average.">
+                      Anchor
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -185,7 +208,7 @@ export function ForecastSummaryPanel() {
                       <td style={{ color: STATUS_COLOR[assessment.status] }}>
                         {assessmentLabel(assessment)}
                       </td>
-                      <td>{Number(assessment.amount).toFixed(1)}</td>
+                      <td>{formatResource(assessment.resource_key, Number(assessment.amount))}</td>
                       <td>{anchorLabel(assessment)}</td>
                     </tr>
                   ))}

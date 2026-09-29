@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 // Recharts' ResponsiveContainer needs a size; stub it to a fixed box.
@@ -31,17 +31,28 @@ const defaultBuckets = [
 let mockBuckets: unknown[] = defaultBuckets;
 let mockBudgets: unknown[] = [];
 let lastRollingWindow: number | null = null;
+let lastStart: string | null = null;
+let lastEnd: string | null = null;
+let mockIsError = false;
+const mockRefetch = vi.fn();
 
 vi.mock("../lib/aggregates", () => ({
   useAggregates: (
-    _s: string,
-    _e: string,
+    start: string,
+    end: string,
     _g: string,
     _grp: boolean,
     rollingWindow: number | null
   ) => {
     lastRollingWindow = rollingWindow;
-    return { data: mockBuckets, isLoading: false };
+    lastStart = start;
+    lastEnd = end;
+    return {
+      data: mockBuckets,
+      isLoading: false,
+      isError: mockIsError,
+      refetch: mockRefetch,
+    };
   },
   RESOURCE_LABELS: { time: "Time (hours)", energy: "Energy", money: "Money" },
 }));
@@ -54,6 +65,7 @@ import { fireEvent } from "@testing-library/react";
 
 import { beforeEach } from "vitest";
 
+import { DateRangeProvider } from "../lib/dateRange";
 import { LoadView } from "../components/LoadView";
 
 describe("LoadView", () => {
@@ -61,6 +73,10 @@ describe("LoadView", () => {
     // Reset mutable mock state between tests.
     mockBuckets = defaultBuckets;
     mockBudgets = [];
+    mockIsError = false;
+    lastStart = null;
+    lastEnd = null;
+    mockRefetch.mockClear();
   });
 
   it("renders totals and heaviest-period summary for energy", () => {
@@ -68,10 +84,38 @@ describe("LoadView", () => {
     expect(screen.getByRole("heading", { name: /resource load/i })).toBeInTheDocument();
     // Total energy = -3 + 5 = 2.0
     expect(screen.getByText("2.0")).toBeInTheDocument();
-    // Heaviest by magnitude = the +5 week (2026-02-09)
-    expect(screen.getByText(/2026-02-09/)).toBeInTheDocument();
+    // Heaviest = most draining (max by value) = the +5 week (2026-02-09). The
+    // period also appears as a row header in the accessible data table, so match
+    // at least the totals mention.
+    expect(screen.getByText(/heaviest week \(2026-02-09\)/i)).toBeInTheDocument();
     // Legend describes the scale
     expect(screen.getByText(/scaled to this view/i)).toBeInTheDocument();
+  });
+
+  it("reports the most draining period as heaviest, not a large restorative one", () => {
+    // A strongly restorative week (-8) has the biggest magnitude but is NOT the
+    // heaviest — the +5 draining week is. Guards against sign-blind max-by-|value|.
+    mockBuckets = [
+      {
+        period: "2026-03-02",
+        totals: { time: "1.0", energy: "-8", money: "0" },
+        rolling: { time: "1.0", energy: "-8", money: "0" },
+        by_tag: null,
+      },
+      {
+        period: "2026-03-09",
+        totals: { time: "3.5", energy: "5", money: "0" },
+        rolling: { time: "4.5", energy: "-3", money: "0" },
+        by_tag: null,
+      },
+    ];
+    render(<LoadView />);
+    // Heaviest is the +5 draining week, not the -8 restorative one.
+    expect(screen.getByText(/heaviest week \(2026-03-09\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/heaviest week \(2026-03-02\)/i)).not.toBeInTheDocument();
+    // And the reported heaviest value is the positive load, never negative.
+    const summary = screen.getByText(/heaviest week \(2026-03-09\)/i).parentElement;
+    expect(within(summary!).getByText("5.0")).toBeInTheDocument();
   });
 
   it("passes the selected rolling window through to the aggregates hook", () => {
@@ -79,9 +123,9 @@ describe("LoadView", () => {
     render(<LoadView />);
     // Default is off -> null.
     expect(lastRollingWindow).toBeNull();
-    // The "Rolling" select is the third combobox (resource, per, rolling, scale).
+    // Selects, in order: range span, resource, per, rolling, scale.
     const selects = screen.getAllByRole("combobox");
-    fireEvent.change(selects[2], { target: { value: "7" } });
+    fireEvent.change(selects[3], { target: { value: "7" } });
     expect(lastRollingWindow).toBe(7);
   });
 
@@ -89,11 +133,38 @@ describe("LoadView", () => {
     render(<LoadView />);
     // Default legend is relative.
     expect(screen.getByText(/scaled to this view/i)).toBeInTheDocument();
-    // The "Scale" select is the fourth combobox.
+    // Selects, in order: range span, resource, per, rolling, scale.
     const selects = screen.getAllByRole("combobox");
-    fireEvent.change(selects[3], { target: { value: "absolute" } });
+    fireEvent.change(selects[4], { target: { value: "absolute" } });
     // No budget mocked -> absolute falls back to view max, with a clear note.
     expect(screen.getByText(/no budget set/i)).toBeInTheDocument();
+  });
+
+  it("shows a retryable error state (not the empty copy) when the query fails", () => {
+    mockIsError = true;
+    render(<LoadView />);
+    // Distinct error UI, not the "No events in this window yet." empty state.
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText(/couldn't load resource data/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no events in this window yet/i)).not.toBeInTheDocument();
+    // Retry button calls refetch.
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes an accessible chart summary and an equivalent data table", () => {
+    render(<LoadView />);
+    // Chart container is a labelled image for assistive tech.
+    const chart = screen.getByRole("img", { name: /resource load chart/i });
+    expect(chart).toBeInTheDocument();
+    // A table conveys the same per-period values.
+    const table = screen.getByRole("table");
+    expect(table).toBeInTheDocument();
+    // Each period and its estimated value are present as text.
+    expect(within(table).getByText("2026-02-02")).toBeInTheDocument();
+    expect(within(table).getByText("2026-02-09")).toBeInTheDocument();
+    expect(within(table).getByText("-3.0")).toBeInTheDocument();
+    expect(within(table).getByText("5.0")).toBeInTheDocument();
   });
 
   it("counts tag-scoped breaches even with no global budget", () => {
@@ -120,6 +191,66 @@ describe("LoadView", () => {
     render(<LoadView />);
     // One period over budget, surfaced even though there's no global budget line.
     expect(screen.getByText("1")).toBeInTheDocument();
-    expect(screen.getByText(/over budget/i)).toBeInTheDocument();
+    // "over budget" also appears as an accessible table column header when breaches exist.
+    expect(screen.getByText(/weeks over budget/i)).toBeInTheDocument();
+  });
+
+  it("shows a non-color 'over budget' cue in the legend when breaches exist", () => {
+    mockBuckets = [
+      {
+        period: "2026-02-02",
+        totals: { time: "1.0", energy: "8", money: "0" },
+        by_tag: null,
+        breaches: [
+          { period: "2026-02-02", resource_key: "energy", tag: "Family", limit: "3", actual: "8", overage: "5" },
+        ],
+      },
+    ];
+    mockBudgets = [
+      { id: "b1", resource_key: "energy", granularity: "week", limit_amount: "3", tag_id: "t1" },
+    ];
+    render(<LoadView />);
+    // A visible textual legend entry (⚠ + "over budget") conveys the breach
+    // meaning without color, distinct from the "weeks over budget" totals label.
+    const legendEntry = screen
+      .getAllByText(/over budget/i)
+      .find((el) => el.className === "legend-item");
+    expect(legendEntry).toBeDefined();
+    expect(legendEntry).toHaveTextContent("⚠");
+  });
+
+  it("labels the rolling window in the current granularity's units", () => {
+    render(<LoadView />);
+    // Selects, in order: range span, resource, per, rolling, scale.
+    const selects = screen.getAllByRole("combobox");
+    // Turn rolling on (3) at the default weekly granularity.
+    fireEvent.change(selects[3], { target: { value: "3" } });
+    expect(screen.getByText(/trailing average over the last 3 weeks/i)).toBeInTheDocument();
+
+    // Switching granularity to month re-labels the same window.
+    fireEvent.change(selects[2], { target: { value: "month" } });
+    expect(screen.getByText(/trailing average over the last 3 months/i)).toBeInTheDocument();
+  });
+
+  it("navigates the shared range and refetches with the new window", () => {
+    render(
+      <DateRangeProvider>
+        <LoadView />
+      </DateRangeProvider>
+    );
+    const initialStart = lastStart;
+    const initialEnd = lastEnd;
+    expect(initialStart).not.toBeNull();
+
+    // Advancing the range re-runs the aggregates hook with a later, non-overlapping window.
+    fireEvent.click(screen.getByRole("button", { name: /next range/i }));
+    expect(lastStart).not.toBe(initialStart);
+    expect(new Date(lastStart!).getTime()).toBeGreaterThan(new Date(initialStart!).getTime());
+    expect(new Date(lastStart!).getTime()).toBeGreaterThanOrEqual(new Date(initialEnd!).getTime());
+
+    // Going back returns to the original window.
+    fireEvent.click(screen.getByRole("button", { name: /previous range/i }));
+    expect(lastStart).toBe(initialStart);
+    expect(lastEnd).toBe(initialEnd);
   });
 });
