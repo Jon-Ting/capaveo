@@ -1,9 +1,11 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 // Mock the data hooks so the modal renders without a real backend.
 const createMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
 const updateMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
+const deleteMut = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false };
+const cancelOccMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
 
 const editEvent = {
   id: "e1",
@@ -19,12 +21,23 @@ const editEvent = {
   tags: [],
 };
 
+const recurringEvent = {
+  ...editEvent,
+  id: "r1",
+  title: "Weekly sync",
+  rrule: "FREQ=WEEKLY;INTERVAL=2;COUNT=5",
+  costs: [],
+};
+
+let eventForId: (id: string) => typeof editEvent | typeof recurringEvent = () => editEvent;
+
 vi.mock("../lib/events", () => ({
-  useEvent: (id: string | null) => ({ data: id ? editEvent : undefined }),
+  useEvent: (id: string | null) => ({ data: id ? eventForId(id) : undefined }),
   useTags: () => ({ data: [{ id: "t1", name: "Family", color: "#888888", kind: "people" }] }),
   useCreateEvent: () => createMut,
   useUpdateEvent: () => updateMut,
-  useDeleteEvent: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteEvent: () => deleteMut,
+  useCancelOccurrence: () => cancelOccMut,
   useCreateTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -37,7 +50,7 @@ describe("EventModal (create mode)", () => {
     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/energy/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/money/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/repeat/i)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /repeats/i })).toBeInTheDocument();
     // Existing tag shows as a selectable chip.
     expect(screen.getByRole("button", { name: "Family" })).toBeInTheDocument();
   });
@@ -59,6 +72,122 @@ describe("EventModal (create mode)", () => {
   });
 });
 
+describe("EventModal tag toggle accessibility", () => {
+  it("exposes aria-pressed on tag chips and toggles it on click", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const chip = screen.getByRole("button", { name: "Family" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("EventModal tag creation clarity", () => {
+  it("explains that adding a tag creates a global tag immediately, near the add-tag control", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const addBtn = screen.getByRole("button", { name: /add tag/i });
+    const hint = screen.getByText(/creates it right away as a global tag/i);
+    expect(hint).toBeInTheDocument();
+    // It should mention that the tag persists even if the event is cancelled.
+    expect(hint).toHaveTextContent(/stays even if you cancel/i);
+    // And point users to the Tags panel for color / people-kind.
+    expect(hint).toHaveTextContent(/Tags panel/i);
+    // Rendered adjacent to the add-tag control.
+    expect(addBtn.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("EventModal focus management", () => {
+  it("autofocuses the title field on open", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    expect(screen.getByLabelText(/title/i)).toHaveFocus();
+  });
+
+  it("labels the dialog via its heading", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    // aria-labelledby should resolve the dialog's accessible name to the heading text.
+    expect(screen.getByRole("dialog", { name: /new event/i })).toBeInTheDocument();
+  });
+
+  it("closes on Escape", () => {
+    const onClose = vi.fn();
+    render(<EventModal eventId={null} onClose={onClose} />);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("traps Tab: from the last element focus wraps to the first", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    const focusables = dialog.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    last.focus();
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(first).toHaveFocus();
+  });
+
+  it("traps Shift+Tab: from the first element focus wraps to the last", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    const focusables = dialog.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    first.focus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(last).toHaveFocus();
+  });
+
+  it("restores focus to the triggering element on close", () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+
+    const onClose = vi.fn();
+    const { unmount } = render(<EventModal eventId={null} onClose={onClose} />);
+    // Modal grabbed focus.
+    expect(trigger).not.toHaveFocus();
+    // Closing (Escape) triggers onClose; unmounting the modal restores focus.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    unmount();
+    expect(trigger).toHaveFocus();
+    trigger.remove();
+  });
+
+  it("dismisses when the backdrop is clicked", () => {
+    const onClose = vi.fn();
+    render(<EventModal eventId={null} onClose={onClose} />);
+    fireEvent.click(screen.getByTestId("modal-backdrop"));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("does not dismiss when the dialog body is clicked", () => {
+    const onClose = vi.fn();
+    render(<EventModal eventId={null} onClose={onClose} />);
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("EventModal busy state", () => {
+  it("shows a 'Saving…' label and aria-busy on the submit button while pending", () => {
+    createMut.isPending = true;
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const save = screen.getByRole("button", { name: /saving…/i });
+    expect(save).toHaveAttribute("aria-busy", "true");
+    createMut.isPending = false;
+  });
+});
+
 describe("EventModal (edit mode) actuals", () => {
   it("shows actuals section seeded from the event and variance", () => {
     render(<EventModal eventId="e1" onClose={() => {}} />);
@@ -76,5 +205,99 @@ describe("EventModal (edit mode) actuals", () => {
     const arg = updateMut.mutateAsync.mock.calls[0][0].input;
     const energyCost = arg.costs.find((c: { resource_key: string }) => c.resource_key === "energy");
     expect(energyCost.actual_amount).toBe("8.00");
+  });
+});
+
+describe("EventModal delete confirmation", () => {
+  it("does not delete until the confirmation is confirmed", () => {
+    deleteMut.mutateAsync.mockClear();
+    render(<EventModal eventId="e1" onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+    // Confirm gate shown; nothing deleted yet.
+    expect(screen.getByRole("alertdialog", { name: /delete event/i })).toBeInTheDocument();
+    expect(deleteMut.mutateAsync).not.toHaveBeenCalled();
+    // Cancel aborts (the confirm dialog's own Cancel button).
+    const dialog = screen.getByRole("alertdialog", { name: /delete event/i });
+    fireEvent.click(within(dialog).getByRole("button", { name: /cancel/i }));
+    expect(deleteMut.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("deletes once confirmed", async () => {
+    deleteMut.mutateAsync.mockClear();
+    render(<EventModal eventId="e1" onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /delete event/i }));
+    await vi.waitFor(() => expect(deleteMut.mutateAsync).toHaveBeenCalledWith("e1"));
+  });
+});
+
+describe("EventModal recurrence editing", () => {
+  it("composes an RRULE with frequency, interval, and COUNT end", async () => {
+    createMut.mutateAsync.mockClear();
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Standup" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /repeats/i }));
+    fireEvent.change(screen.getByLabelText(/frequency/i), { target: { value: "DAILY" } });
+    fireEvent.change(screen.getByLabelText(/every/i), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText(/ends/i), { target: { value: "count" } });
+    fireEvent.change(screen.getByLabelText(/number of occurrences/i), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(createMut.mutateAsync).toHaveBeenCalled());
+    expect(createMut.mutateAsync.mock.calls[0][0].rrule).toBe("FREQ=DAILY;INTERVAL=2;COUNT=10");
+  });
+
+  it("composes a UNTIL end from the picked date", async () => {
+    createMut.mutateAsync.mockClear();
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Class" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /repeats/i }));
+    fireEvent.change(screen.getByLabelText(/ends/i), { target: { value: "until" } });
+    fireEvent.change(screen.getByLabelText(/end date/i), { target: { value: "2026-06-30" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(createMut.mutateAsync).toHaveBeenCalled());
+    expect(createMut.mutateAsync.mock.calls[0][0].rrule).toMatch(
+      /^FREQ=WEEKLY;UNTIL=20260630T\d{6}Z$/
+    );
+  });
+
+  it("seeds the recurrence controls from an existing rrule", () => {
+    eventForId = () => recurringEvent;
+    render(<EventModal eventId="r1" onClose={() => {}} />);
+    expect(screen.getByRole("checkbox", { name: /repeats/i })).toBeChecked();
+    expect((screen.getByLabelText(/frequency/i) as HTMLSelectElement).value).toBe("WEEKLY");
+    expect((screen.getByLabelText(/every/i) as HTMLInputElement).value).toBe("2");
+    expect((screen.getByLabelText(/number of occurrences/i) as HTMLInputElement).value).toBe("5");
+    eventForId = () => editEvent;
+  });
+});
+
+describe("EventModal single-occurrence cancel (EXDATE)", () => {
+  it("cancels one occurrence once confirmed, passing the occurrence start", async () => {
+    eventForId = () => recurringEvent;
+    cancelOccMut.mutateAsync.mockClear();
+    render(
+      <EventModal eventId="r1" occurrenceStart="2026-01-19T09:00:00Z" onClose={() => {}} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /delete this occurrence/i }));
+    // Confirmation gate shown; nothing cancelled yet.
+    expect(cancelOccMut.mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /cancel occurrence/i }));
+    await vi.waitFor(() =>
+      expect(cancelOccMut.mutateAsync).toHaveBeenCalledWith({
+        id: "r1",
+        occurrenceStart: "2026-01-19T09:00:00Z",
+      })
+    );
+    eventForId = () => editEvent;
+  });
+
+  it("hides the occurrence action and documents the limitation without an occurrence start", () => {
+    eventForId = () => recurringEvent;
+    render(<EventModal eventId="r1" onClose={() => {}} />);
+    expect(
+      screen.queryByRole("button", { name: /delete this occurrence/i })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/to cancel a single date, open that occurrence/i)).toBeInTheDocument();
+    eventForId = () => editEvent;
   });
 });

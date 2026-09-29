@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError } from "../lib/api";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { actualAmount, costAmount, isoToLocalInput, localInputToIso } from "../lib/datetime";
+import { formatEnergy, formatMoney } from "../lib/format";
 import {
+  useCancelOccurrence,
   useCreateEvent,
   useCreateTag,
   useDeleteEvent,
@@ -14,29 +17,32 @@ import {
   type CostInput,
   type EventInput,
 } from "../lib/events";
+import { composeRrule, parseRrule, type Freq, type RecurrenceEnd } from "../lib/rrule";
 
-// Recurrence presets keep the UI simple; power users could type raw RRULE later.
-const RRULE_PRESETS: { label: string; value: string | null }[] = [
-  { label: "Does not repeat", value: null },
-  { label: "Daily", value: "FREQ=DAILY" },
-  { label: "Weekly", value: "FREQ=WEEKLY" },
-  { label: "Monthly", value: "FREQ=MONTHLY" },
-  { label: "Yearly", value: "FREQ=YEARLY" },
+const FREQ_OPTIONS: { label: string; value: Freq }[] = [
+  { label: "Daily", value: "DAILY" },
+  { label: "Weekly", value: "WEEKLY" },
+  { label: "Monthly", value: "MONTHLY" },
+  { label: "Yearly", value: "YEARLY" },
 ];
 
 interface Props {
   eventId: string | null; // null = create mode
   initialStart?: string; // ISO, used when creating from a calendar click
+  occurrenceStart?: string; // ISO of the specific occurrence clicked (recurring events)
   onClose: () => void;
 }
 
-export function EventModal({ eventId, initialStart, onClose }: Props) {
+export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: Props) {
   const isEdit = !!eventId;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const headingId = useId();
   const { data: existing } = useEvent(eventId);
   const { data: tags } = useTags();
   const createEvent = useCreateEvent();
   const updateEvent = useUpdateEvent();
   const deleteEvent = useDeleteEvent();
+  const cancelOccurrence = useCancelOccurrence();
   const createTag = useCreateTag();
 
   const [title, setTitle] = useState("");
@@ -46,10 +52,19 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
   const [money, setMoney] = useState("");
   const [actualEnergy, setActualEnergy] = useState("");
   const [actualMoney, setActualMoney] = useState("");
-  const [rrule, setRrule] = useState<string | null>(null);
+  // Structured recurrence: whether it repeats, the frequency, the interval, and
+  // when it ends. Composed into an RRULE string on save.
+  const [repeats, setRepeats] = useState(false);
+  const [freq, setFreq] = useState<Freq>("WEEKLY");
+  const [interval, setInterval] = useState(1);
+  const [endType, setEndType] = useState<RecurrenceEnd["type"]>("never");
+  const [untilDate, setUntilDate] = useState("");
+  const [count, setCount] = useState(1);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [newTagName, setNewTagName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmCancelOcc, setConfirmCancelOcc] = useState(false);
 
   // Seed form: from the existing event (edit) or the clicked slot (create).
   useEffect(() => {
@@ -61,7 +76,17 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
       setMoney(costAmount(existing.costs, "money"));
       setActualEnergy(actualAmount(existing.costs, "energy"));
       setActualMoney(actualAmount(existing.costs, "money"));
-      setRrule(existing.rrule);
+      const rec = parseRrule(existing.rrule);
+      if (rec) {
+        setRepeats(true);
+        setFreq(rec.freq);
+        setInterval(rec.interval);
+        setEndType(rec.end.type);
+        if (rec.end.type === "until") setUntilDate(rec.end.date);
+        if (rec.end.type === "count") setCount(rec.end.count);
+      } else {
+        setRepeats(false);
+      }
       setSelectedTags(existing.tags.map((t) => t.id));
     } else if (!isEdit) {
       const base = initialStart ? new Date(initialStart) : new Date();
@@ -70,6 +95,50 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
       setEnd(isoToLocalInput(later.toISOString()));
     }
   }, [isEdit, existing, initialStart]);
+
+  // Focus management: capture the trigger, autofocus the first field, and
+  // restore focus to the trigger when the modal unmounts.
+  useEffect(() => {
+    const trigger = document.activeElement as HTMLElement | null;
+    const dialog = dialogRef.current;
+    const firstField = dialog?.querySelector<HTMLElement>(
+      'input, select, textarea, button, [tabindex]:not([tabindex="-1"])'
+    );
+    firstField?.focus();
+    return () => {
+      trigger?.focus?.();
+    };
+  }, []);
+
+  // Escape to close; trap Tab within the dialog.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (e.shiftKey) {
+      if (active === first || !dialog.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const toggleTag = (id: string) =>
     setSelectedTags((prev) =>
@@ -85,6 +154,14 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not add tag");
     }
+  };
+
+  const currentRrule = (): string | null => {
+    if (!repeats) return null;
+    let end: RecurrenceEnd = { type: "never" };
+    if (endType === "until" && untilDate) end = { type: "until", date: untilDate };
+    else if (endType === "count") end = { type: "count", count };
+    return composeRrule({ freq, interval: Math.max(1, interval), end });
   };
 
   const buildInput = (): EventInput => {
@@ -107,7 +184,7 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
       title,
       start_at: localInputToIso(start),
       end_at: localInputToIso(end),
-      rrule,
+      rrule: currentRrule(),
       costs,
       tag_ids: selectedTags,
     };
@@ -128,7 +205,7 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
     }
   };
 
-  const remove = async () => {
+  const confirmRemove = async () => {
     if (!eventId) return;
     setError(null);
     try {
@@ -136,29 +213,69 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not delete event");
+      setConfirmDelete(false);
     }
   };
 
-  // Show estimated-vs-actual delta when both are present.
-  const variance = (est: string, act: string) => {
+  // Cancel a single occurrence of a recurring series by writing an EXDATE.
+  const isRecurring = !!existing?.rrule;
+  const canCancelOccurrence = isEdit && isRecurring && !!occurrenceStart;
+
+  const confirmCancelOccurrence = async () => {
+    if (!eventId || !occurrenceStart) return;
+    setError(null);
+    try {
+      await cancelOccurrence.mutateAsync({ id: eventId, occurrenceStart });
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not cancel this occurrence");
+      setConfirmCancelOcc(false);
+    }
+  };
+
+  // Show estimated-vs-actual delta when both are present, formatted in the
+  // resource's units (energy is a signed score; money is currency).
+  const variance = (resource: "energy" | "money", est: string, act: string) => {
     if (est.trim() === "" || act.trim() === "") return null;
     const delta = Number(act) - Number(est);
     if (Number.isNaN(delta)) return null;
-    const sign = delta > 0 ? "+" : "";
+    const estText = resource === "money" ? formatMoney(Number(est)) : formatEnergy(Number(est));
+    const deltaText =
+      resource === "money" ? formatMoney(delta) : formatEnergy(delta, { signed: true });
     return (
       <span className="variance">
-        vs. est {est}: {sign}
-        {delta.toFixed(1)}
+        vs. est {estText}: {deltaText}
       </span>
     );
   };
 
-  const busy = createEvent.isPending || updateEvent.isPending || deleteEvent.isPending;
+  const busy =
+    createEvent.isPending ||
+    updateEvent.isPending ||
+    deleteEvent.isPending ||
+    cancelOccurrence.isPending;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Event editor">
-      <div className="modal card">
-        <h3 style={{ marginTop: 0 }}>{isEdit ? "Edit event" : "New event"}</h3>
+    <div
+      className="modal-backdrop"
+      data-testid="modal-backdrop"
+      onClick={() => {
+        // Click-to-dismiss, but don't close mid-mutation.
+        if (!busy) onClose();
+      }}
+    >
+      <div
+        className="modal card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        ref={dialogRef}
+        onKeyDown={onKeyDown}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id={headingId} style={{ marginTop: 0 }}>
+          {isEdit ? "Edit event" : "New event"}
+        </h3>
         <form onSubmit={save}>
           <label htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} required />
@@ -212,18 +329,92 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
             </div>
           </div>
 
-          <label htmlFor="rrule">Repeat</label>
-          <select
-            id="rrule"
-            value={rrule ?? ""}
-            onChange={(e) => setRrule(e.target.value === "" ? null : e.target.value)}
-          >
-            {RRULE_PRESETS.map((p) => (
-              <option key={p.label} value={p.value ?? ""}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+          <fieldset className="recurrence">
+            <legend>Repeat</legend>
+            <label className="inline-label">
+              <input
+                type="checkbox"
+                checked={repeats}
+                onChange={(e) => setRepeats(e.target.checked)}
+              />
+              Repeats
+            </label>
+
+            {repeats && (
+              <>
+                <div className="row">
+                  <div>
+                    <label htmlFor="rrule-freq">Frequency</label>
+                    <select
+                      id="rrule-freq"
+                      value={freq}
+                      onChange={(e) => setFreq(e.target.value as Freq)}
+                    >
+                      {FREQ_OPTIONS.map((f) => (
+                        <option key={f.value} value={f.value}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="rrule-interval">Every</label>
+                    <input
+                      id="rrule-interval"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={interval}
+                      onChange={(e) => setInterval(Math.max(1, Number(e.target.value) || 1))}
+                    />
+                  </div>
+                </div>
+
+                <label htmlFor="rrule-end">Ends</label>
+                <select
+                  id="rrule-end"
+                  value={endType}
+                  onChange={(e) => setEndType(e.target.value as RecurrenceEnd["type"])}
+                >
+                  <option value="never">Never</option>
+                  <option value="until">On date</option>
+                  <option value="count">After N occurrences</option>
+                </select>
+
+                {endType === "until" && (
+                  <>
+                    <label htmlFor="rrule-until">End date</label>
+                    <input
+                      id="rrule-until"
+                      type="date"
+                      value={untilDate}
+                      onChange={(e) => setUntilDate(e.target.value)}
+                    />
+                  </>
+                )}
+
+                {endType === "count" && (
+                  <>
+                    <label htmlFor="rrule-count">Number of occurrences</label>
+                    <input
+                      id="rrule-count"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={count}
+                      onChange={(e) => setCount(Math.max(1, Number(e.target.value) || 1))}
+                    />
+                  </>
+                )}
+              </>
+            )}
+            {isEdit && isRecurring && !occurrenceStart && (
+              <p className="hint">
+                Editing here changes the whole series. To cancel a single date, open that
+                occurrence from the calendar.
+              </p>
+            )}
+          </fieldset>
 
           {isEdit && (
             <fieldset className="actuals">
@@ -238,7 +429,7 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
                     value={actualEnergy}
                     onChange={(e) => setActualEnergy(e.target.value)}
                   />
-                  {variance(energy, actualEnergy)}
+                  {variance("energy", energy, actualEnergy)}
                 </div>
                 <div>
                   <label htmlFor="actual-money">Actual money</label>
@@ -250,7 +441,7 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
                     value={actualMoney}
                     onChange={(e) => setActualMoney(e.target.value)}
                   />
-                  {variance(money, actualMoney)}
+                  {variance("money", money, actualMoney)}
                 </div>
               </div>
             </fieldset>
@@ -263,6 +454,7 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
                 type="button"
                 key={t.id}
                 className={selectedTags.includes(t.id) ? "tag-chip selected" : "tag-chip"}
+                aria-pressed={selectedTags.includes(t.id)}
                 onClick={() => toggleTag(t.id)}
                 style={{ borderColor: t.color }}
               >
@@ -280,25 +472,80 @@ export function EventModal({ eventId, initialStart, onClose }: Props) {
               Add tag
             </button>
           </div>
+          <p className="hint">
+            Adding a tag creates it right away as a global tag and selects it here. It stays even
+            if you cancel this event. Set its color or mark it as a people tag in the Tags panel.
+          </p>
 
-          {error && <p className="error">{error}</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
 
           <div className="modal-actions">
             {isEdit && (
-              <button type="button" className="danger" onClick={remove} disabled={busy}>
-                Delete
+              <button
+                type="button"
+                className="danger"
+                onClick={() => setConfirmDelete(true)}
+                disabled={busy}
+              >
+                {isRecurring ? "Delete series" : "Delete"}
+              </button>
+            )}
+            {canCancelOccurrence && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setConfirmCancelOcc(true)}
+                disabled={busy}
+              >
+                Delete this occurrence
               </button>
             )}
             <div style={{ flex: 1 }} />
             <button type="button" className="secondary" onClick={onClose} disabled={busy}>
               Cancel
             </button>
-            <button type="submit" disabled={busy}>
-              {busy ? "…" : "Save"}
+            <button type="submit" disabled={busy} aria-busy={busy}>
+              {busy ? "Saving…" : "Save"}
             </button>
           </div>
         </form>
       </div>
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Delete event?"
+          message={
+            <p style={{ margin: 0 }}>
+              {existing?.rrule
+                ? "This deletes the entire recurring series, not just one occurrence. This can't be undone."
+                : "This deletes the event. This can't be undone."}
+            </p>
+          }
+          confirmLabel="Delete event"
+          busy={deleteEvent.isPending}
+          onConfirm={confirmRemove}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
+      {confirmCancelOcc && (
+        <ConfirmDialog
+          title="Cancel this occurrence?"
+          message={
+            <p style={{ margin: 0 }}>
+              This cancels only the occurrence on{" "}
+              {occurrenceStart ? new Date(occurrenceStart).toLocaleString() : "this date"}. The
+              rest of the series is kept.
+            </p>
+          }
+          confirmLabel="Cancel occurrence"
+          busy={cancelOccurrence.isPending}
+          onConfirm={confirmCancelOccurrence}
+          onCancel={() => setConfirmCancelOcc(false)}
+        />
+      )}
     </div>
   );
 }
