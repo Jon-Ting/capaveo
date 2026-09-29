@@ -1,16 +1,21 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { downloadFile } from "../lib/api";
 import { useLogout, useSession } from "../lib/auth";
+import { EventModal } from "./EventModal";
 
 export function NavBar() {
   const { data: user } = useSession();
   const logout = useLogout();
   const router = useRouter();
   const [exporting, setExporting] = useState(false);
+  const [newEventOpen, setNewEventOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportDone, setExportDone] = useState(false);
 
   const onLogout = async () => {
     await logout.mutateAsync();
@@ -19,8 +24,14 @@ export function NavBar() {
 
   const onExport = async () => {
     setExporting(true);
+    setExportError(null);
+    setExportDone(false);
     try {
       await downloadFile("/events/export.csv", "events.csv");
+      setExportDone(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Export failed";
+      setExportError(`Export failed: ${message}`);
     } finally {
       setExporting(false);
     }
@@ -28,16 +39,42 @@ export function NavBar() {
 
   return (
     <nav className="nav">
-      <span className="nav-title">Capaveo</span>
-      <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
+      <Link href="/dashboard" className="nav-title">
+        Capaveo
+      </Link>
+      <div style={{ display: "flex", gap: "1rem", alignItems: "center", flexWrap: "wrap" }}>
         {user && <span style={{ color: "var(--muted)", fontSize: "0.85rem" }}>{user.email}</span>}
-        <button className="secondary" onClick={onExport} disabled={exporting}>
+        <button onClick={() => setNewEventOpen(true)}>New event</button>
+        <button
+          className="secondary"
+          onClick={onExport}
+          disabled={exporting}
+          aria-busy={exporting}
+        >
           {exporting ? "Exporting…" : "Export CSV"}
         </button>
-        <button className="secondary" onClick={onLogout} disabled={logout.isPending}>
-          Log out
+        <button
+          className="secondary"
+          onClick={onLogout}
+          disabled={logout.isPending}
+          aria-busy={logout.isPending}
+        >
+          {logout.isPending ? "Logging out…" : "Log out"}
         </button>
+        {exportError && (
+          <span role="alert" style={{ color: "var(--danger)", fontSize: "0.85rem" }}>
+            {exportError}
+          </span>
+        )}
+        {exportDone && !exportError && (
+          <span role="status" aria-live="polite" style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
+            Export ready
+          </span>
+        )}
       </div>
+      {newEventOpen && (
+        <EventModal eventId={null} onClose={() => setNewEventOpen(false)} />
+      )}
     </nav>
   );
 }

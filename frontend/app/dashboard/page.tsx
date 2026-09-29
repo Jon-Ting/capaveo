@@ -3,23 +3,25 @@
 import dynamic from "next/dynamic";
 
 import { AuthGuard } from "../../components/AuthGuard";
+import { Loading } from "../../components/Loading";
 import { NavBar } from "../../components/NavBar";
+import { DateRangeProvider } from "../../lib/dateRange";
 
 // FullCalendar is client-only; never render it on the server.
 const CalendarView = dynamic(
   () => import("../../components/CalendarView").then((m) => m.CalendarView),
-  { ssr: false, loading: () => <p>Loading calendar…</p> }
+  { ssr: false, loading: () => <Loading /> }
 );
 
 // Recharts is also client-only; keep it out of the server bundle.
 const LoadView = dynamic(
   () => import("../../components/LoadView").then((m) => m.LoadView),
-  { ssr: false, loading: () => <p>Loading load…</p> }
+  { ssr: false, loading: () => <Loading /> }
 );
 
 const ForecastSummaryPanel = dynamic(
   () => import("../../components/ForecastSummaryPanel").then((m) => m.ForecastSummaryPanel),
-  { ssr: false, loading: () => <p>Loading forecast…</p> }
+  { ssr: false, loading: () => <Loading /> }
 );
 
 const TagBreakdown = dynamic(
@@ -61,18 +63,21 @@ export default function DashboardPage() {
   return (
     <AuthGuard>
       <NavBar />
-      <div className="container">
-        <ForecastSummaryPanel />
-        <LoadView />
-        <TagBreakdown />
-        <PeopleLoadPanel />
-        <CalibrationPanel />
-        <CalendarView />
-        <BudgetManager />
-        <TagManager />
-        <EventImport />
-        <ConnectionsManager />
-      </div>
+      <DateRangeProvider>
+        <main className="container">
+          <h1 className="sr-only">Capaveo dashboard</h1>
+          <CalendarView />
+          <ForecastSummaryPanel />
+          <LoadView />
+          <TagBreakdown />
+          <PeopleLoadPanel />
+          <CalibrationPanel />
+          <BudgetManager />
+          <TagManager />
+          <EventImport />
+          <ConnectionsManager />
+        </main>
+      </DateRangeProvider>
     </AuthGuard>
   );
 }
