@@ -1,0 +1,127 @@
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Mutable mock state so individual tests can vary the events/aggregate mocks.
+let mockOccurrences: unknown[] = [];
+let mockBuckets: unknown[] = [];
+
+vi.mock("../lib/events", () => ({
+  useOccurrences: () => ({ data: mockOccurrences, isLoading: false }),
+}));
+
+vi.mock("../lib/aggregates", () => ({
+  useAggregates: () => ({ data: mockBuckets }),
+  RESOURCE_LABELS: { time: "Time (hours)", energy: "Energy", money: "Money" },
+}));
+
+// Isolate CalendarView from the modal (and its data hooks); it never opens here.
+vi.mock("../components/EventModal", () => ({
+  EventModal: () => null,
+}));
+
+import { CalendarView } from "../components/CalendarView";
+
+// Build day keys in the currently-visible month so the cells are rendered by the
+// default dayGridMonth view (which opens on today's month).
+const now = new Date();
+const pad = (n: number) => String(n).padStart(2, "0");
+const dayKey = (day: number) =>
+  `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(day)}`;
+const DRAINING = dayKey(10);
+const RESTORATIVE = dayKey(20);
+
+function tint(container: HTMLElement, date: string): HTMLElement | null {
+  return container.querySelector(`.day-intensity[data-date="${date}"]`);
+}
+
+describe("CalendarView intensity coloring", () => {
+  beforeEach(() => {
+    mockOccurrences = [];
+    mockBuckets = [];
+  });
+
+  it("recolors already-mounted day cells when the resource changes (no navigation)", async () => {
+    mockBuckets = [
+      { period: DRAINING, totals: { time: "2", energy: "8", money: "30" }, by_tag: null },
+      { period: RESTORATIVE, totals: { time: "1", energy: "-4", money: "50" }, by_tag: null },
+    ];
+
+    const { container } = render(<CalendarView />);
+
+    // Default resource is energy: a positive-energy day is painted "draining" red.
+    await waitFor(() => expect(tint(container, DRAINING)).not.toBeNull());
+    expect(tint(container, DRAINING)!.style.backgroundColor).toContain("211, 51, 51");
+    // A negative-energy day is painted "restorative" green.
+    expect(tint(container, RESTORATIVE)!.style.backgroundColor).toContain("45, 160, 90");
+
+    // Switch "Color by" to money without navigating the calendar.
+    fireEvent.change(container.querySelector("select")!, { target: { value: "money" } });
+
+    // The same, already-mounted cell repaints with the money (blue) scale.
+    await waitFor(() =>
+      expect(tint(container, DRAINING)!.style.backgroundColor).toContain("59, 110, 245")
+    );
+    expect(tint(container, RESTORATIVE)!.style.backgroundColor).toContain("59, 110, 245");
+  });
+
+  it("paints colors once aggregates arrive even if buckets start empty", async () => {
+    // First render with no aggregate data (e.g. still loading independently).
+    const { container, rerender } = render(<CalendarView />);
+    expect(tint(container, DRAINING)).toBeNull();
+
+    // Aggregates resolve; a re-render must repaint mounted cells (no navigation).
+    mockBuckets = [
+      { period: DRAINING, totals: { time: "2", energy: "8", money: "0" }, by_tag: null },
+    ];
+    rerender(<CalendarView />);
+
+    await waitFor(() => expect(tint(container, DRAINING)).not.toBeNull());
+    expect(tint(container, DRAINING)!.style.backgroundColor).toContain("211, 51, 51");
+  });
+
+  it("labels each day with its load value (non-color cue) for the active resource", async () => {
+    mockBuckets = [
+      { period: DRAINING, totals: { time: "2", energy: "8", money: "30" }, by_tag: null },
+    ];
+
+    const { container } = render(<CalendarView />);
+
+    // The day number carries an aria-label with the numeric energy load, so the
+    // intensity is perceivable without the color tint.
+    await waitFor(() => {
+      const cell = container.querySelector(
+        `.day-number[aria-label*="load 8.0"]`
+      );
+      expect(cell).not.toBeNull();
+    });
+  });
+
+  it("marks an over-budget day with a text reason, not color alone", async () => {
+    mockBuckets = [
+      {
+        period: DRAINING,
+        totals: { time: "2", energy: "8", money: "0" },
+        by_tag: null,
+        breaches: [
+          {
+            period: DRAINING,
+            resource_key: "energy",
+            tag: "Family",
+            limit: "3",
+            actual: "8",
+            overage: "5",
+          },
+        ],
+      },
+    ];
+
+    const { container, findByText } = render(<CalendarView />);
+
+    // Breach reason is exposed as DOM text (screen-reader accessible), not only a
+    // hover title, and the cell carries a non-color breach modifier.
+    expect(await findByText(/over budget: family/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(tint(container, DRAINING)?.classList.contains("day-intensity--breach")).toBe(true)
+    );
+  });
+});

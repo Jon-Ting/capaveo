@@ -1,17 +1,28 @@
 "use client";
 
+import type { DayCellContentArg } from "@fullcalendar/core";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import multiMonthPlugin from "@fullcalendar/multimonth";
 import FullCalendar from "@fullcalendar/react";
 import timeGridPlugin from "@fullcalendar/timegrid";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { RESOURCE_LABELS, useAggregates } from "../lib/aggregates";
+import { useDateRange } from "../lib/dateRange";
 import { useOccurrences } from "../lib/events";
-import { dateKey, dayIntensityColors, legendStops, maxAbs } from "../lib/intensity";
+import {
+  amountFor,
+  dateKey,
+  dayIntensityColors,
+  legendStops,
+  maxAbs,
+  swatchColor,
+} from "../lib/intensity";
 import type { Occurrence, ResourceKey } from "../lib/types";
 import { EventModal } from "./EventModal";
+import { Loading } from "./Loading";
+import { QueryError } from "./QueryState";
 
 // A wide default window so switching views rarely needs a refetch.
 function windowAround(date: Date) {
@@ -33,29 +44,18 @@ function dateInputValue(date: Date): string {
 interface ModalState {
   eventId: string | null;
   initialStart?: string;
+  // Start of the specific occurrence clicked, so a single one can be cancelled.
+  occurrenceStart?: string;
 }
 
 export function CalendarView() {
   const calendarRef = useRef<FullCalendar>(null);
+  const { setWindow: setSharedWindow } = useDateRange();
   const [win, setWin] = useState(defaultWindow);
   // The date the picker is set to; also the date the calendar jumps to.
   const [pickedDate, setPickedDate] = useState(() => dateInputValue(new Date()));
-  const [resource, setResource] = useState<ResourceKey>("energy");
-  // Money-bias: color by money regardless of the selected resource. Remember the
-  // prior resource so unchecking restores it.
-  const [moneyBias, setMoneyBias] = useState(false);
-  const priorResource = useRef<ResourceKey>("energy");
-  const activeResource: ResourceKey = moneyBias ? "money" : resource;
-
-  const toggleMoneyBias = (on: boolean) => {
-    setMoneyBias(on);
-    if (on) {
-      priorResource.current = resource;
-      setResource("money");
-    } else {
-      setResource(priorResource.current);
-    }
-  };
+  // The "Color by" select is the single control governing calendar coloring.
+  const [activeResource, setActiveResource] = useState<ResourceKey>("energy");
 
   // Jump the calendar to the picked date. The window is extended by datesSet,
   // which fires with the resulting visible range.
@@ -65,7 +65,7 @@ export function CalendarView() {
     calendarRef.current?.getApi().gotoDate(new Date(`${value}T00:00:00`));
   };
 
-  const { data: occurrences, isLoading } = useOccurrences(win.start, win.end);
+  const { data: occurrences, isLoading, isError, refetch } = useOccurrences(win.start, win.end);
   const { data: buckets } = useAggregates(win.start, win.end, "day", false, null, true);
   const [modal, setModal] = useState<ModalState | null>(null);
 
@@ -77,6 +77,14 @@ export function CalendarView() {
     () => maxAbs(buckets ?? [], activeResource),
     [buckets, activeResource]
   );
+
+  // Per-day load value for the active resource, so each cell can carry a text
+  // label (aria) with the numeric load — perceivable without the color tint.
+  const dayValues = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const b of buckets ?? []) map.set(b.period, amountFor(b, activeResource));
+    return map;
+  }, [buckets, activeResource]);
 
   // Day keys whose load breaches any budget (global or tag-scoped) for the resource.
   const breachedDays = useMemo(() => {
@@ -90,6 +98,58 @@ export function CalendarView() {
     return map;
   }, [buckets, activeResource]);
 
+  // Paint the day-cell tint + breach marker declaratively via a render prop.
+  // dayCellDidMount only fired once per cell mount, so switching the resource or
+  // receiving late-arriving aggregates recomputed the colors but never repainted
+  // already-mounted cells. A dayCellContent render prop recomputes on every
+  // render; its deps change FullCalendar's option identity so it re-runs when the
+  // colors or breaches change (no navigation / remount needed).
+  const renderDayCell = useCallback(
+    (arg: DayCellContentArg) => {
+      const key = dateKey(arg.date);
+      const color = dayColors.get(key);
+      const breachedTags = breachedDays.get(key);
+      const value = dayValues.get(key);
+      const tinted = !!color && color !== "transparent";
+      const reason = breachedTags ? `Over budget: ${breachedTags.join(", ")}` : null;
+      // A per-day text label carrying the load value + breach state, so the
+      // day's intensity is perceivable without the color tint (WCAG 1.4.1) and
+      // available to screen readers / touch (not just a mouse-hover title).
+      const loadLabel =
+        value !== undefined
+          ? `${RESOURCE_LABELS[activeResource]} load ${value.toFixed(1)}` +
+            (reason ? `, ${reason.toLowerCase()}` : "")
+          : reason
+            ? reason
+            : null;
+      return (
+        <>
+          {(tinted || reason) && (
+            <div
+              className={`day-intensity${reason ? " day-intensity--breach" : ""}`}
+              style={tinted ? { backgroundColor: color } : undefined}
+              data-date={key}
+              aria-hidden="true"
+            />
+          )}
+          <span
+            className="fc-daygrid-day-number day-number"
+            aria-label={loadLabel ? `${arg.dayNumberText}. ${loadLabel}` : undefined}
+          >
+            {arg.dayNumberText}
+          </span>
+          {reason && (
+            <span className="day-breach" title={reason}>
+              <span aria-hidden="true">⚠</span>
+              <span className="sr-only">{reason}</span>
+            </span>
+          )}
+        </>
+      );
+    },
+    [dayColors, breachedDays, dayValues, activeResource]
+  );
+
   const calendarEvents = useMemo(
     () =>
       (occurrences ?? []).map((o: Occurrence) => ({
@@ -97,7 +157,7 @@ export function CalendarView() {
         title: o.is_recurring ? `\u21BB ${o.title}` : o.title, // ↻ recurrence badge
         start: o.start_at,
         end: o.end_at,
-        extendedProps: { eventId: o.event_id },
+        extendedProps: { eventId: o.event_id, occurrenceStart: o.start_at },
       })),
     [occurrences]
   );
@@ -110,9 +170,8 @@ export function CalendarView() {
           <label className="inline-label">
             Color by
             <select
-              value={resource}
-              disabled={moneyBias}
-              onChange={(e) => setResource(e.target.value as ResourceKey)}
+              value={activeResource}
+              onChange={(e) => setActiveResource(e.target.value as ResourceKey)}
             >
               {(Object.keys(RESOURCE_LABELS) as ResourceKey[]).map((key) => (
                 <option key={key} value={key}>
@@ -120,14 +179,6 @@ export function CalendarView() {
                 </option>
               ))}
             </select>
-          </label>
-          <label className="inline-label">
-            <input
-              type="checkbox"
-              checked={moneyBias}
-              onChange={(e) => toggleMoneyBias(e.target.checked)}
-            />
-            Money bias
           </label>
           <label className="inline-label">
             Go to
@@ -141,7 +192,9 @@ export function CalendarView() {
         </div>
       </div>
       {isLoading ? (
-        <p>Loading events…</p>
+        <Loading />
+      ) : isError ? (
+        <QueryError message="Couldn't load your events." onRetry={refetch} />
       ) : (
         <FullCalendar
           ref={calendarRef}
@@ -151,6 +204,9 @@ export function CalendarView() {
             // Keep the picker in sync and extend the fetch window when the user
             // navigates (prev/next/today/view switch) past the loaded range.
             setPickedDate(dateInputValue(arg.start));
+            // Move the shared range to follow the calendar so the analytics panels
+            // report on the period the user is looking at.
+            setSharedWindow(arg.start.toISOString(), arg.end.toISOString());
             setWin((prev) => {
               const startIso = arg.start.toISOString();
               const endIso = arg.end.toISOString();
@@ -165,19 +221,13 @@ export function CalendarView() {
           }}
           events={calendarEvents}
           selectable
-          dayCellDidMount={({ date, el }) => {
-            const key = dateKey(date);
-            el.style.backgroundColor = dayColors.get(key) ?? "";
-            const breachedTags = breachedDays.get(key);
-            if (breachedTags) {
-              // Flag an over-budget day with a red inset border.
-              el.style.boxShadow = "inset 0 0 0 2px #d33333";
-              el.title = `Over budget: ${breachedTags.join(", ")}`;
-            }
-          }}
+          dayCellContent={renderDayCell}
           dateClick={(info) => setModal({ eventId: null, initialStart: info.date.toISOString() })}
           eventClick={(info) =>
-            setModal({ eventId: info.event.extendedProps.eventId as string })
+            setModal({
+              eventId: info.event.extendedProps.eventId as string,
+              occurrenceStart: info.event.extendedProps.occurrenceStart as string,
+            })
           }
           height="auto"
         />
@@ -190,7 +240,7 @@ export function CalendarView() {
           <span key={stop.label} className="legend-item">
             <span
               className="legend-swatch"
-              style={{ background: stop.color === "transparent" ? "#eee" : stop.color }}
+              style={{ background: swatchColor(stop.color) }}
             />
             {stop.label}
           </span>
@@ -201,6 +251,7 @@ export function CalendarView() {
         <EventModal
           eventId={modal.eventId}
           initialStart={modal.initialStart}
+          occurrenceStart={modal.occurrenceStart}
           onClose={() => setModal(null)}
         />
       )}

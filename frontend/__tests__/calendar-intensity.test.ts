@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dateKey, dayIntensityColors } from "../lib/intensity";
+import { dateKey, dayIntensityColors, intensityColor, swatchColor } from "../lib/intensity";
 import type { AggregateBucket } from "../lib/types";
 
 function bucket(
@@ -41,5 +41,18 @@ describe("calendar intensity", () => {
 
     expect(colors.get("2026-01-05")).toContain("59, 110, 245");
     expect(colors.get("2026-01-06")).toBe("transparent");
+  });
+
+  it("paints legend swatches with the same color the grid renders", () => {
+    // Zero/empty renders transparent in the grid, so the swatch must too (the
+    // card background shows through, kept visible by the swatch border). It must
+    // not substitute a different fill like #eee, which would mismatch the grid.
+    const zero = intensityColor(0, 10, "energy");
+    expect(zero).toBe("transparent");
+    expect(swatchColor(zero)).toBe("transparent");
+
+    // Non-zero stops are painted as-is.
+    const tint = intensityColor(10, 10, "energy");
+    expect(swatchColor(tint)).toBe(tint);
   });
 });
