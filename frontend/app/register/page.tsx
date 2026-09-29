@@ -15,6 +15,7 @@ export default function RegisterPage() {
     <AuthForm
       title="Create account"
       submitLabel="Register"
+      mode="register"
       onSubmit={async (email, password) => {
         await register.mutateAsync({ email, password });
         await login.mutateAsync({ email, password });

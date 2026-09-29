@@ -39,10 +39,14 @@ export function EventImport() {
         onChange={onFile}
         disabled={importEvents.isPending}
       />
-      {importEvents.isPending && <p>Importing…</p>}
-      {error && <p className="error">{error}</p>}
+      {importEvents.isPending && <p role="status">Importing…</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       {summary && (
-        <div>
+        <div role="status" aria-live="polite">
           <p>
             Imported {summary.imported}, skipped {summary.skipped}.
           </p>

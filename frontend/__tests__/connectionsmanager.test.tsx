@@ -79,14 +79,26 @@ describe("ConnectionsManager", () => {
     expect(screen.getByText(/Out: \+1 ~0 -0/)).toBeInTheDocument();
   });
 
-  it("disconnects a connection", async () => {
+  it("confirms before disconnecting", async () => {
     connectionsData = [CONN];
     disconnectMock.mockResolvedValueOnce(undefined);
 
     render(<ConnectionsManager />);
     fireEvent.click(screen.getByRole("button", { name: /disconnect/i }));
+    // Confirm gate is shown; nothing disconnected yet.
+    expect(screen.getByRole("alertdialog", { name: /disconnect calendar/i })).toBeInTheDocument();
+    expect(disconnectMock).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByRole("alertdialog").querySelector("button.danger")!);
     await waitFor(() => expect(disconnectMock).toHaveBeenCalledWith("c1"));
+  });
+
+  it("does not disconnect when the confirm is cancelled", () => {
+    connectionsData = [CONN];
+    render(<ConnectionsManager />);
+    fireEvent.click(screen.getByRole("button", { name: /disconnect/i }));
+    fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    expect(disconnectMock).not.toHaveBeenCalled();
   });
 
   it("shows an error when sync fails", async () => {

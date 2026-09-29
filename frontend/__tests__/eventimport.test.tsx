@@ -34,6 +34,7 @@ describe("EventImport", () => {
     importMock.mockRejectedValueOnce(new ApiError(400, "missing required columns"));
     render(<EventImport />);
     fireEvent.change(screen.getByLabelText("CSV file"), { target: { files: [csvFile()] } });
-    expect(await screen.findByText(/missing required columns/i)).toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/missing required columns/i);
   });
 });

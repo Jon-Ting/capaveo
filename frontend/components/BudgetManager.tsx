@@ -6,12 +6,17 @@ import { ApiError } from "../lib/api";
 import { useCreateBudget, useDeleteBudget, useBudgets } from "../lib/budgets";
 import { useTags } from "../lib/events";
 import type { Budget, ResourceKey } from "../lib/types";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { QueryError } from "./QueryState";
 
 const RESOURCES: ResourceKey[] = ["time", "energy", "money"];
 const GRANULARITIES = ["day", "week", "month", "year"] as const;
 
+// Capitalize a select-option label while leaving its underlying value untouched.
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export function BudgetManager() {
-  const { data: budgets } = useBudgets();
+  const { data: budgets, isError: budgetsError, refetch: refetchBudgets } = useBudgets();
   const { data: tags } = useTags();
   const createBudget = useCreateBudget();
   const deleteBudget = useDeleteBudget();
@@ -21,6 +26,7 @@ export function BudgetManager() {
   const [limit, setLimit] = useState("");
   const [tagId, setTagId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Budget | null>(null);
 
   const tagName = (id: string | null) => tags?.find((t) => t.id === id)?.name ?? null;
 
@@ -41,10 +47,12 @@ export function BudgetManager() {
     }
   };
 
-  const remove = async (id: string) => {
+  const confirmRemove = async () => {
+    if (!pendingDelete) return;
     setError(null);
     try {
-      await deleteBudget.mutateAsync(id);
+      await deleteBudget.mutateAsync(pendingDelete.id);
+      setPendingDelete(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not delete budget");
     }
@@ -71,7 +79,7 @@ export function BudgetManager() {
           >
             {RESOURCES.map((r) => (
               <option key={r} value={r}>
-                {r}
+                {capitalize(r)}
               </option>
             ))}
           </select>
@@ -85,7 +93,7 @@ export function BudgetManager() {
           >
             {GRANULARITIES.map((g) => (
               <option key={g} value={g}>
-                {g}
+                {capitalize(g)}
               </option>
             ))}
           </select>
@@ -115,17 +123,39 @@ export function BudgetManager() {
         </div>
         <button type="submit">Add</button>
       </form>
-      {error && <p className="error">{error}</p>}
-      <ul className="tag-manage-list">
-        {(budgets ?? []).map((b) => (
-          <li key={b.id}>
-            <span>{describe(b)}</span>
-            <button className="danger" onClick={() => remove(b.id)}>
-              Delete
-            </button>
-          </li>
-        ))}
-      </ul>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {budgetsError ? (
+        <QueryError message="Couldn't load your budgets." onRetry={refetchBudgets} />
+      ) : (
+        <ul className="tag-manage-list">
+          {(budgets ?? []).map((b) => (
+            <li key={b.id}>
+              <span>{describe(b)}</span>
+              <button className="danger" onClick={() => setPendingDelete(b)}>
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Delete budget?"
+          message={
+            <p style={{ margin: 0 }}>
+              Delete the budget for {describe(pendingDelete)}? This can&apos;t be undone.
+            </p>
+          }
+          confirmLabel="Delete budget"
+          busy={deleteBudget.isPending}
+          onConfirm={confirmRemove}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </div>
   );
 }

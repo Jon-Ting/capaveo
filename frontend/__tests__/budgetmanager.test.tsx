@@ -38,9 +38,23 @@ describe("BudgetManager", () => {
     );
   });
 
-  it("deletes a budget", () => {
+  it("does not delete until the confirm dialog is confirmed", () => {
     render(<BudgetManager />);
+    deleteMock.mockClear();
     fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
-    expect(deleteMock).toHaveBeenCalledWith("b1");
+    // Confirm dialog is shown; nothing deleted yet.
+    expect(screen.getByRole("alertdialog", { name: /delete budget/i })).toBeInTheDocument();
+    expect(deleteMock).not.toHaveBeenCalled();
+    // Cancel aborts.
+    fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes a budget once confirmed", async () => {
+    render(<BudgetManager />);
+    deleteMock.mockClear();
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: /delete budget/i }));
+    await vi.waitFor(() => expect(deleteMock).toHaveBeenCalledWith("b1"));
   });
 });

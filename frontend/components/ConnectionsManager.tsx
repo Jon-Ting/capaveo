@@ -5,6 +5,8 @@ import { useState } from "react";
 import { ApiError } from "../lib/api";
 import { useConnectGoogle, useConnections, useDisconnect, useRunSync } from "../lib/sync";
 import type { CalendarConnection, SyncSummary } from "../lib/types";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { QueryError } from "./QueryState";
 
 function summarize(s: SyncSummary): string {
   const dir = (d: SyncSummary["inbound"]) =>
@@ -13,7 +15,8 @@ function summarize(s: SyncSummary): string {
 }
 
 export function ConnectionsManager() {
-  const { data: connections } = useConnections();
+  const { data: connections, isError: connectionsError, refetch: refetchConnections } =
+    useConnections();
   const connectGoogle = useConnectGoogle();
   const disconnect = useDisconnect();
   const runSync = useRunSync();
@@ -21,6 +24,7 @@ export function ConnectionsManager() {
   const [error, setError] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, SyncSummary>>({});
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [pendingDisconnect, setPendingDisconnect] = useState<CalendarConnection | null>(null);
 
   const onConnect = async () => {
     setError(null);
@@ -46,7 +50,9 @@ export function ConnectionsManager() {
     }
   };
 
-  const onDisconnect = async (id: string) => {
+  const confirmDisconnect = async () => {
+    if (!pendingDisconnect) return;
+    const id = pendingDisconnect.id;
     setError(null);
     try {
       await disconnect.mutateAsync(id);
@@ -55,6 +61,7 @@ export function ConnectionsManager() {
         delete next[id];
         return next;
       });
+      setPendingDisconnect(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not disconnect");
     }
@@ -71,12 +78,19 @@ export function ConnectionsManager() {
       <p style={{ color: "var(--muted)", marginTop: "-0.5rem" }}>
         Connect Google Calendar to sync events both ways. Sync runs when you press the button.
       </p>
-      <button onClick={onConnect} disabled={connectGoogle.isPending}>
+      <button onClick={onConnect} disabled={connectGoogle.isPending} aria-busy={connectGoogle.isPending}>
         {connectGoogle.isPending ? "Connecting…" : "Connect Google Calendar"}
       </button>
-      {error && <p className="error">{error}</p>}
-      <ul className="tag-manage-list">
-        {(connections ?? []).map((c) => (
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {connectionsError ? (
+        <QueryError message="Couldn't load your calendar connections." onRetry={refetchConnections} />
+      ) : (
+        <ul className="tag-manage-list">
+          {(connections ?? []).map((c) => (
           <li key={c.id} style={{ flexWrap: "wrap" }}>
             <span>
               {c.external_account}
@@ -84,25 +98,36 @@ export function ConnectionsManager() {
             </span>
             <span style={{ display: "flex", gap: "0.5rem" }}>
               {needsReconnect(c) ? (
-                <button onClick={onConnect} disabled={connectGoogle.isPending}>
+                <button
+                  onClick={onConnect}
+                  disabled={connectGoogle.isPending}
+                  aria-busy={connectGoogle.isPending}
+                >
                   Reconnect
                 </button>
               ) : (
-                <button onClick={() => onSync(c.id)} disabled={syncingId === c.id}>
+                <button
+                  onClick={() => onSync(c.id)}
+                  disabled={syncingId === c.id}
+                  aria-busy={syncingId === c.id}
+                >
                   {syncingId === c.id ? "Syncing…" : "Sync now"}
                 </button>
               )}
-              <button className="danger" onClick={() => onDisconnect(c.id)}>
+              <button className="danger" onClick={() => setPendingDisconnect(c)}>
                 Disconnect
               </button>
             </span>
             {needsReconnect(c) && (
-              <p className="error" style={{ width: "100%", margin: "0.25rem 0 0" }}>
+              <p className="error" role="alert" style={{ width: "100%", margin: "0.25rem 0 0" }}>
                 Google connection expired — reconnect to resume syncing.
               </p>
             )}
             {c.last_sync_status === "error" && c.last_sync_error && (
-              <p style={{ width: "100%", color: "var(--danger, #c0392b)", margin: "0.25rem 0 0" }}>
+              <p
+                role="alert"
+                style={{ width: "100%", color: "var(--danger, #c0392b)", margin: "0.25rem 0 0" }}
+              >
                 Last sync failed: {c.last_sync_error}
               </p>
             )}
@@ -113,10 +138,25 @@ export function ConnectionsManager() {
             )}
           </li>
         ))}
-        {connections?.length === 0 && (
-          <li style={{ color: "var(--muted)" }}>No calendars connected.</li>
-        )}
-      </ul>
+          {connections?.length === 0 && (
+            <li style={{ color: "var(--muted)" }}>No calendars connected.</li>
+          )}
+        </ul>
+      )}
+      {pendingDisconnect && (
+        <ConfirmDialog
+          title="Disconnect calendar?"
+          message={
+            <p style={{ margin: 0 }}>
+              Disconnect {pendingDisconnect.external_account}? Syncing stops until you reconnect.
+            </p>
+          }
+          confirmLabel="Disconnect"
+          busy={disconnect.isPending}
+          onConfirm={confirmDisconnect}
+          onCancel={() => setPendingDisconnect(null)}
+        />
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
+import { Loading } from "../components/Loading";
 import { useSession } from "../lib/auth";
 
 export default function Home() {
@@ -14,5 +15,9 @@ export default function Home() {
     router.replace(user ? "/dashboard" : "/login");
   }, [isLoading, user, router]);
 
-  return <div className="container">Loading…</div>;
+  return (
+    <div className="container">
+      <Loading brand />
+    </div>
+  );
 }
