@@ -83,6 +83,18 @@ export function useDeleteEvent() {
   });
 }
 
+export function useCancelOccurrence() {
+  const qc = useQueryClient();
+  return useMutation({
+    // Adds an EXDATE so a single occurrence of a recurring event is skipped.
+    mutationFn: ({ id, occurrenceStart }: { id: string; occurrenceStart: string }) =>
+      api.post<EventModel>(`/events/${id}/cancel-occurrence`, {
+        occurrence_start: occurrenceStart,
+      }),
+    onSuccess: () => invalidateEventData(qc),
+  });
+}
+
 export function useImportEvents() {
   const qc = useQueryClient();
   return useMutation({
