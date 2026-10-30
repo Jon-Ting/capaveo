@@ -44,7 +44,8 @@ export function AuthForm({ title, submitLabel, onSubmit, footer, mode = "login" 
     <div className="auth-wrap">
       <div className="card">
         <h1 style={{ marginTop: 0 }}>{title}</h1>
-        <form onSubmit={submit}>
+        {/* Any edit to a field clears a stale error (change events bubble to the form). */}
+        <form onSubmit={submit} onChange={() => setError(null)}>
           <label htmlFor="email">Email</label>
           <input
             id="email"

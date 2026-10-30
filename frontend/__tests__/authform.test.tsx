@@ -37,6 +37,20 @@ describe("AuthForm submit", () => {
     expect(alert).toHaveTextContent(/invalid credentials/i);
   });
 
+  it("clears the error once the user edits a field", async () => {
+    const msg =
+      "value is not a valid email address: The part after the @-sign is not valid. It should have a period.";
+    const onSubmit = vi.fn().mockRejectedValue(new ApiError(422, msg));
+    render(
+      <AuthForm title="Log in" submitLabel="Go" onSubmit={onSubmit} footer={null} />
+    );
+    fill("review@localhost", "supersecret1");
+    fireEvent.click(screen.getByRole("button", { name: /go/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(msg);
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: "review@example.com" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows a busy label and aria-busy while the submission is pending", async () => {
     let resolve: () => void = () => {};
     const onSubmit = vi.fn(() => new Promise<void>((r) => (resolve = r)));
