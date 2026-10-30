@@ -44,6 +44,11 @@ describe("ConnectionsManager", () => {
     expect(screen.getByText(/no calendars connected/i)).toBeInTheDocument();
   });
 
+  it("says that sync only pulls from Google", () => {
+    render(<ConnectionsManager />);
+    expect(screen.getByText(/sync pulls from google only/i)).toBeInTheDocument();
+  });
+
   it("redirects to the Google consent URL on connect", async () => {
     const assign = vi.fn();
     Object.defineProperty(window, "location", {

@@ -76,7 +76,8 @@ export function ConnectionsManager() {
     <div className="card" style={{ marginTop: "1rem" }}>
       <h2 style={{ marginTop: 0 }}>Calendar sync</h2>
       <p style={{ color: "var(--muted)", marginTop: "-0.5rem" }}>
-        Connect Google Calendar to sync events both ways. Sync runs when you press the button.
+        Connect Google Calendar to import its events. Sync pulls from Google only, so changes
+        you make here aren&apos;t sent back. Sync runs when you press the button.
       </p>
       <button onClick={onConnect} disabled={connectGoogle.isPending} aria-busy={connectGoogle.isPending}>
         {connectGoogle.isPending ? "Connecting…" : "Connect Google Calendar"}
