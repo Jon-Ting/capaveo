@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     # Fernet key for encrypting stored OAuth refresh tokens at rest. Must be a real
     # value in non-dev (guarded at startup). Empty is the dev-only default.
     sync_token_encryption_key: str = ""
+    # Outbound sync (Capaveo -> provider). Off by default: a sync only pulls, because
+    # pushing can overwrite provider fields Capaveo doesn't edit yet.
+    sync_outbound_enabled: bool = False
 
     # Rate limiting (in-process, per-instance). Auth guards login/register by client
     # IP; sync guards the manual trigger per user. Set a limit to 0 to disable.

@@ -178,7 +178,7 @@ def run_sync(
     user: User = Depends(get_current_user),
     provider: GoogleCalendarProvider = Depends(get_google_provider),
 ) -> SyncSummaryOut:
-    """Run a manual two-way sync for one of the user's connections."""
+    """Run a manual sync for one of the user's connections (pull-only unless outbound is on)."""
     conn = _get_owned_connection(db, user, connection_id)
     try:
         summary = sync_connection(db, user.id, conn, provider)

@@ -3,10 +3,11 @@
 Two-way sync with last-writer-wins conflict resolution. `sync_connection` runs
 the inbound pass (external -> Capaveo) then the outbound pass (Capaveo ->
 external); when both sides changed a mapped event, the more recently updated side
-wins wholesale (ties go to the external side). Everything is scoped to the
-connection's owning user, and all external data is treated as untrusted. The
-connection's sync token and last-synced marker advance only after a fully
-successful run.
+wins wholesale (ties go to the external side). The outbound pass runs only when
+`settings.sync_outbound_enabled` is on; it is off by default, which makes a sync
+pull-only. Everything is scoped to the connection's owning user, and all external
+data is treated as untrusted. The connection's sync token and last-synced marker
+advance only after a fully successful run.
 """
 
 import logging
@@ -16,6 +17,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models.calendar_connection import (
     SYNC_STATUS_ERROR,
     SYNC_STATUS_OK,
@@ -425,12 +427,14 @@ def sync_connection(
     connection: CalendarConnection,
     provider: CalendarProvider,
 ) -> SyncSummary:
-    """Run a full two-way sync for one connection owned by `user_id`.
+    """Run a full sync for one connection owned by `user_id`.
 
     Inbound runs first (applying last-writer-wins), then outbound pushes local
-    winners. The provider sync token and `last_synced_at` are persisted only if
-    the whole run succeeds; a mid-run failure rolls back and leaves the cursor
-    unadvanced so no external change is skipped on the next attempt.
+    winners if `settings.sync_outbound_enabled` is on. With it off, the run never
+    writes to the provider and the outbound summary stays empty. The provider
+    sync token and `last_synced_at` are persisted only if the whole run succeeds;
+    a mid-run failure rolls back and leaves the cursor unadvanced so no external
+    change is skipped on the next attempt.
     """
     if connection.user_id != user_id:
         # Defense in depth; routers already scope to the owner.
@@ -440,7 +444,10 @@ def sync_connection(
     outbound = DirectionResult()
     try:
         next_token = _pull(db, provider, connection, inbound)
-        _push(db, provider, connection, outbound)
+        if settings.sync_outbound_enabled:
+            _push(db, provider, connection, outbound)
+        else:
+            logger.debug("Outbound sync disabled; not pushing connection %s", connection.id)
     except ReconnectRequiredError as exc:
         db.rollback()
         _record_failure(db, connection, SYNC_STATUS_RECONNECT_REQUIRED, str(exc))

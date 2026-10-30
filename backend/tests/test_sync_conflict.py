@@ -30,6 +30,14 @@ def _encryption_key(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _outbound_enabled(monkeypatch):
+    """These tests cover two-way conflict handling, so outbound sync is on."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "sync_outbound_enabled", True)
+
+
 class _FakeProvider:
     """Serves inbound change sets and records outbound calls."""
 

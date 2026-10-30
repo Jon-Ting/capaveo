@@ -7,6 +7,7 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
+from app.config import Settings, settings
 from app.models.calendar_connection import (
     SYNC_STATUS_ERROR,
     SYNC_STATUS_OK,
@@ -14,6 +15,7 @@ from app.models.calendar_connection import (
     CalendarConnection,
 )
 from app.models.event import Event
+from app.models.synced_event import SyncedEvent
 from app.models.user import User
 from app.routers.calendar_sync import get_google_provider
 from app.services.providers.base import (
@@ -25,6 +27,8 @@ from app.services.providers.base import (
 
 START = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 END = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
+LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
+ZERO_COUNTS = {"created": 0, "updated": 0, "deleted": 0, "skipped": 0, "errors": []}
 
 
 @pytest.fixture(autouse=True)
@@ -36,12 +40,20 @@ def _encryption_key(monkeypatch):
     )
 
 
+def _set_outbound(monkeypatch, enabled: bool) -> None:
+    """Pin SYNC_OUTBOUND_ENABLED for one test, whatever the local .env says."""
+    monkeypatch.setattr(settings, "sync_outbound_enabled", enabled)
+
+
 class _FakeProvider:
     def __init__(self, change_sets=None, *, fail_list=False, revoked=False):
         self._queue = list(change_sets or [])
         self._fail_list = fail_list
         self._revoked = revoked
         self._n = 0
+        # Every write the sync makes to the provider.
+        self.upserts: list[tuple[str | None, str]] = []  # (external_uid, title)
+        self.deletes: list[str] = []
 
     def list_changes(self, *, refresh_token, calendar_id, sync_token) -> ChangeSet:
         if self._revoked:
@@ -53,11 +65,12 @@ class _FakeProvider:
         return ChangeSet(events=[], next_sync_token=sync_token)
 
     def upsert_event(self, *, refresh_token, calendar_id, external_uid, event) -> str:
+        self.upserts.append((external_uid, event.title))
         self._n += 1
         return external_uid or f"ext-{self._n}"
 
     def delete_event(self, *, refresh_token, calendar_id, external_uid) -> None:
-        pass
+        self.deletes.append(external_uid)
 
 
 def _ext(uid, *, title="Ext"):
@@ -244,8 +257,9 @@ def test_undecryptable_token_flags_reconnect_required(auth_client, db, monkeypat
     assert conn.last_sync_status == SYNC_STATUS_RECONNECT_REQUIRED
 
 
-def test_inbound_then_local_push_summary(auth_client, db) -> None:
-    """A pre-existing local event is pushed outbound while inbound pulls one."""
+def test_inbound_then_local_push_summary(auth_client, db, monkeypatch) -> None:
+    """With outbound on, a pre-existing local event is pushed while inbound pulls one."""
+    _set_outbound(monkeypatch, True)
     user = _current_user(db)
     conn = _connection(db, user.id)
     db.add(Event(user_id=user.id, title="MyLocal", start_at=START, end_at=END))
@@ -256,3 +270,79 @@ def test_inbound_then_local_push_summary(auth_client, db) -> None:
     body = resp.json()
     assert body["inbound"]["created"] == 1  # pulled g-1
     assert body["outbound"]["created"] == 1  # pushed MyLocal
+
+
+# --- SYNC_OUTBOUND_ENABLED (review remediation D6) -------------------------
+
+
+def _pending_local_changes(db, user_id, conn) -> None:
+    """Local state a push acts on: a new event, an edited import, a deleted import."""
+    db.add(Event(user_id=user_id, title="LocalOnly", start_at=START, end_at=END))
+    edited = Event(user_id=user_id, title="EditedHere", start_at=START, end_at=END)
+    db.add(edited)
+    db.flush()
+    # An imported event saved in the event form after its last sync.
+    db.add(
+        SyncedEvent(
+            connection_id=conn.id,
+            event_id=edited.id,
+            external_uid="g-edited",
+            origin="external",
+            external_updated_at=LONG_AGO,
+            local_updated_at=LONG_AGO,
+        )
+    )
+    # A tombstone: the local copy of an imported event was deleted.
+    db.add(
+        SyncedEvent(
+            connection_id=conn.id, event_id=None, external_uid="g-deleted", origin="external"
+        )
+    )
+    db.commit()
+
+
+def test_outbound_sync_is_off_by_default() -> None:
+    assert Settings.model_fields["sync_outbound_enabled"].default is False
+
+
+def test_outbound_off_sync_never_writes_to_provider(auth_client, db, monkeypatch) -> None:
+    """With outbound off, a sync still pulls but never calls upsert_event or delete_event."""
+    _set_outbound(monkeypatch, False)
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    _pending_local_changes(db, user.id, conn)
+    provider = _FakeProvider([ChangeSet(events=[_ext("g-1")], next_sync_token="t")])
+    _use_provider(provider)
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["inbound"]["created"] == 1
+    assert body["outbound"] == ZERO_COUNTS
+    assert provider.upserts == []
+    assert provider.deletes == []
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_OK
+    assert conn.sync_token == "t"
+
+
+def test_outbound_on_sync_pushes_the_same_changes(auth_client, db, monkeypatch) -> None:
+    """Control for the test above: with outbound on, the same local state is pushed."""
+    _set_outbound(monkeypatch, True)
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    _pending_local_changes(db, user.id, conn)
+    provider = _FakeProvider([ChangeSet(events=[_ext("g-1")], next_sync_token="t")])
+    _use_provider(provider)
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+
+    assert resp.status_code == 200
+    outbound = resp.json()["outbound"]
+    assert (outbound["created"], outbound["updated"], outbound["deleted"]) == (1, 1, 1)
+    assert sorted(provider.upserts, key=lambda u: u[1]) == [
+        ("g-edited", "EditedHere"),
+        (None, "LocalOnly"),
+    ]
+    assert provider.deletes == ["g-deleted"]
