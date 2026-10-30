@@ -10,6 +10,33 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * FastAPI's error `detail` as readable text, or null if it has none. A 422 sends
+ * a list of pydantic errors: join their `msg`, dropping the "Value error, "
+ * prefix pydantic adds to errors raised in our own validators.
+ */
+function detailMessage(detail: unknown): string | null {
+  if (typeof detail === "string") return detail || null;
+  if (!Array.isArray(detail)) return null;
+  const msgs = detail
+    .map((item: { msg?: unknown } | null) => item?.msg)
+    .filter((msg): msg is string => typeof msg === "string" && msg !== "")
+    .map((msg) => msg.replace(/^Value error, /, ""));
+  return msgs.length > 0 ? msgs.join("; ") : null;
+}
+
+/** Build an ApiError from a failed response, preferring the backend's message. */
+async function errorFromResponse(res: Response): Promise<ApiError> {
+  let detail: unknown;
+  try {
+    detail = (await res.json())?.detail;
+  } catch {
+    // non-JSON error body; fall back to the status text
+  }
+  const fallback = res.statusText || `Request failed (${res.status})`;
+  return new ApiError(res.status, detailMessage(detail) ?? fallback);
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
@@ -20,16 +47,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     },
   });
 
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = await res.json();
-      detail = body.detail ?? detail;
-    } catch {
-      // non-JSON error body; keep statusText
-    }
-    throw new ApiError(res.status, detail);
-  }
+  if (!res.ok) throw await errorFromResponse(res);
 
   if (res.status === 204) {
     return undefined as T;
@@ -46,15 +64,7 @@ export async function uploadFile<T>(path: string, file: File, fieldName = "file"
     credentials: "include",
     body: form, // let the browser set the multipart boundary
   });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      detail = (await res.json()).detail ?? detail;
-    } catch {
-      // keep statusText
-    }
-    throw new ApiError(res.status, detail);
-  }
+  if (!res.ok) throw await errorFromResponse(res);
   return res.json() as Promise<T>;
 }
 
