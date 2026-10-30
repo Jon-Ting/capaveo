@@ -25,6 +25,22 @@ CSV_HEADERS = [
     "tags",
 ]
 
+# A text cell starting with one of these runs as a formula in Excel, Sheets or LibreOffice
+# (OWASP CSV Injection). The last four are the full-width forms of = + - @.
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+# Text already starting with ' is escaped too, so unescape_cell can undo the escape exactly.
+_ESCAPED_STARTS = (*_FORMULA_STARTS, "'")
+
+
+def escape_cell(text: str) -> str:
+    """Prefix ' to text a spreadsheet would run as a formula; unescape_cell reverses it."""
+    return "'" + text if text.startswith(_ESCAPED_STARTS) else text
+
+
+def unescape_cell(text: str) -> str:
+    """Undo escape_cell: drop one leading ' that guards a formula character or another '."""
+    return text[1:] if text.startswith("'") and text[1:].startswith(_ESCAPED_STARTS) else text
+
 
 def _cost(costs, key_map, key: str, field: str) -> str:
     """Return the estimated/actual amount for a resource key, or ''."""
@@ -36,7 +52,7 @@ def _cost(costs, key_map, key: str, field: str) -> str:
 
 
 def events_to_csv(db: Session, events: Sequence[Event]) -> str:
-    """Serialize events to CSV. One row per event; costs are flattened to columns."""
+    """Serialize events to CSV: one row per event, costs as columns, free text escaped."""
     key_map = resource_key_map(db)
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -45,8 +61,8 @@ def events_to_csv(db: Session, events: Sequence[Event]) -> str:
         duration_hours = round((e.end_at - e.start_at).total_seconds() / 3600.0, 4)
         writer.writerow(
             [
-                e.title,
-                e.description or "",
+                escape_cell(e.title),
+                escape_cell(e.description or ""),
                 e.start_at.isoformat(),
                 e.end_at.isoformat(),
                 e.all_day,
@@ -57,7 +73,7 @@ def events_to_csv(db: Session, events: Sequence[Event]) -> str:
                 _cost(e.costs, key_map, "energy", "actual_amount"),
                 _cost(e.costs, key_map, "money", "estimated_amount"),
                 _cost(e.costs, key_map, "money", "actual_amount"),
-                ";".join(sorted(t.name for t in e.tags)),
+                escape_cell(";".join(sorted(t.name for t in e.tags))),
             ]
         )
     return buf.getvalue()

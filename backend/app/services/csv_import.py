@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.models.tag import Tag
 from app.schemas.event import CostIn, EventCreate
-from app.services.csv_export import CSV_HEADERS
+from app.services.csv_export import CSV_HEADERS, unescape_cell
 from app.services.events import ValidationError, create_event
 
 logger = logging.getLogger(__name__)
@@ -101,20 +101,21 @@ def _resolve_tag_ids(db: Session, user_id: uuid.UUID, raw_tags: str) -> list[uui
 
 def _event_from_row(db: Session, user_id: uuid.UUID, row: dict[str, str]) -> EventCreate:
     """Validate a single row into an EventCreate (raises ValidationError on bad input)."""
-    title = (row.get("title") or "").strip()
+    # Undo the export's formula escape on the raw cell, before trimming whitespace.
+    title = unescape_cell(row.get("title") or "").strip()
     if not title:
         raise ValidationError("title is required")
     rrule = (row.get("rrule") or "").strip() or None
     return EventCreate(
         title=title,
-        description=(row.get("description") or "").strip() or None,
+        description=unescape_cell(row.get("description") or "").strip() or None,
         start_at=_datetime((row.get("start_at") or "").strip(), "start_at"),
         end_at=_datetime((row.get("end_at") or "").strip(), "end_at"),
         all_day=(row.get("all_day") or "").strip().lower() in ("true", "1", "yes"),
         tz=(row.get("tz") or "").strip() or "UTC",
         rrule=rrule,
         costs=_costs_from_row(row),
-        tag_ids=_resolve_tag_ids(db, user_id, row.get("tags") or ""),
+        tag_ids=_resolve_tag_ids(db, user_id, unescape_cell(row.get("tags") or "")),
     )
 
 

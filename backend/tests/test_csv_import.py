@@ -2,6 +2,8 @@
 
 import io
 
+import pytest
+
 from app.services.csv_export import CSV_HEADERS
 
 HEADER_LINE = ",".join(CSV_HEADERS)
@@ -94,6 +96,45 @@ def test_export_then_import_round_trips(auth_client) -> None:
     assert ev["title"] == "Client meeting"
     assert ev["rrule"] == "FREQ=WEEKLY"
     assert {t["name"] for t in ev["tags"]} == {"Family"}
+
+
+@pytest.mark.parametrize("text", ["=1+1", "-2 days", "'Twas", "'=x", "Lunch"])
+def test_formula_escaped_text_round_trips(auth_client, text: str) -> None:
+    """Escaped title, description and tags import unchanged; a negative energy stays a number."""
+    from tests.conftest import register_and_login
+
+    tag_ids = [auth_client.post("/tags", json={"name": n}).json()["id"] for n in (text, "Family")]
+    auth_client.post(
+        "/events",
+        json={
+            "title": text,
+            "description": text,
+            "start_at": "2026-01-05T09:00:00+00:00",
+            "end_at": "2026-01-05T10:00:00+00:00",
+            "costs": [{"resource_key": "energy", "estimated_amount": "-2"}],
+            "tag_ids": tag_ids,
+        },
+    )
+    exported = auth_client.get("/events/export.csv").text
+    # Import into a second, clean user so tags are created from the CSV text.
+    auth_client.post("/auth/logout")
+    auth_client.cookies.clear()
+    register_and_login(auth_client, "b@example.com")
+    assert _upload(auth_client, exported).json()["imported"] == 1
+    ev = auth_client.get("/events").json()[0]
+    assert ev["title"] == text
+    assert ev["description"] == text
+    assert {t["name"] for t in ev["tags"]} == {text, "Family"}
+    costs = {c["resource_key"]: c for c in ev["costs"]}
+    assert costs["energy"]["estimated_amount"] == "-2.00"
+
+
+def test_import_keeps_a_plain_leading_apostrophe(auth_client) -> None:
+    csv_text = HEADER_LINE + "\n" + _row(title="'Twas", tags="'Twas") + "\n"
+    assert _upload(auth_client, csv_text).json()["imported"] == 1
+    ev = auth_client.get("/events").json()[0]
+    assert ev["title"] == "'Twas"
+    assert [t["name"] for t in ev["tags"]] == ["'Twas"]
 
 
 def test_bad_row_skipped_with_reason(auth_client) -> None:
