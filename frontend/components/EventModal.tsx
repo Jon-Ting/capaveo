@@ -193,6 +193,11 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    // Same rule as the backend (end on or after start), with a clearer message.
+    if (new Date(end).getTime() < new Date(start).getTime()) {
+      setError("End must be after start");
+      return;
+    }
     try {
       if (isEdit && eventId) {
         await updateEvent.mutateAsync({ id: eventId, input: buildInput() });
@@ -276,7 +281,8 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
         <h3 id={headingId} style={{ marginTop: 0 }}>
           {isEdit ? "Edit event" : "New event"}
         </h3>
-        <form onSubmit={save}>
+        {/* Any edit to a field clears a stale error (change events bubble to the form). */}
+        <form onSubmit={save} onChange={() => setError(null)}>
           <label htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} required />
 

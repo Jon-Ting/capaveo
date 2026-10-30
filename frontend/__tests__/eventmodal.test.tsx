@@ -72,6 +72,36 @@ describe("EventModal (create mode)", () => {
   });
 });
 
+describe("EventModal start/end validation", () => {
+  const fillEvent = (start: string, end: string) => {
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Workshop" } });
+    fireEvent.change(screen.getByLabelText(/^start$/i), { target: { value: start } });
+    fireEvent.change(screen.getByLabelText(/^end$/i), { target: { value: end } });
+  };
+
+  it("blocks saving when End is before Start and says why", () => {
+    createMut.mutateAsync.mockClear();
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    fillEvent("2026-11-04T10:00", "2026-11-04T09:00");
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("End must be after start");
+    expect(createMut.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("clears the error on edit and saves once End is no longer before Start", async () => {
+    createMut.mutateAsync.mockClear();
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    fillEvent("2026-11-04T10:00", "2026-11-04T09:00");
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    // End equal to Start is allowed, as in the backend.
+    fireEvent.change(screen.getByLabelText(/^end$/i), { target: { value: "2026-11-04T10:00" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(createMut.mutateAsync).toHaveBeenCalled());
+  });
+});
+
 describe("EventModal tag toggle accessibility", () => {
   it("exposes aria-pressed on tag chips and toggles it on click", () => {
     render(<EventModal eventId={null} onClose={() => {}} />);
