@@ -91,22 +91,24 @@ def shift_period(
 
 
 def window_period_starts(
-    start: datetime, end: datetime, granularity: Granularity, tz: str
+    start: datetime, end: datetime, granularity: Granularity, tz: str, *, history: int = 0
 ) -> list[datetime]:
     """Return the UTC starts of the local periods that overlap the window [start, end).
 
+    With `history`, the list begins with that many whole periods before the window.
     Raises PeriodRangeError past MAX_PERIODS or the dates Python can represent.
     """
     if granularity not in VALID_GRANULARITIES:
         raise ValueError(f"Unknown granularity: {granularity}")
     start, end = as_utc(start), as_utc(end)
-    starts: list[datetime] = []
     if start >= end:
-        return starts
+        return []
     try:
-        current = period_start(start, granularity, tz)
+        first = period_start(start, granularity, tz)
+        starts = [shift_period(first, granularity, -steps, tz) for steps in range(history, 0, -1)]
+        current = first
         while current < end:
-            if len(starts) == MAX_PERIODS:
+            if len(starts) - history == MAX_PERIODS:
                 raise PeriodRangeError(
                     f"The window covers more than {MAX_PERIODS} periods; "
                     "choose a shorter window or a longer period"
@@ -223,22 +225,24 @@ def aggregate(
 
 
 def apply_rolling(buckets: list[AggregateBucket], window: int) -> list[AggregateBucket]:
-    """Set each bucket's `rolling` to the sum of the trailing `window` buckets.
+    """Set each bucket's `rolling` to the average of its last `window` periods, itself included.
 
-    Operates over bucket counts (trailing N buckets at the chosen granularity), so the
-    computation is granularity-agnostic. Sign is preserved (energy stays signed). Buckets
-    are assumed sorted by period, as returned by `aggregate`.
+    `buckets` must be consecutive periods with empty ones as zeros (see `aggregate`'s
+    `periods`). The average always divides by `window`, so periods before the first bucket
+    count as zero too; pass the `window - 1` periods before the ones you show. Energy keeps
+    its sign, so restorative periods lower the average.
     """
     if window < 1:
         raise ValueError("rolling window must be >= 1")
+    divisor = Decimal(window)
+    running = _empty_totals()  # sum over the last `window` buckets
     for i, bucket in enumerate(buckets):
-        window_slice = buckets[max(0, i - window + 1) : i + 1]
-        rolled = _empty_totals()
-        for b in window_slice:
-            rolled["time"] += b.totals.time
-            rolled["energy"] += b.totals.energy
-            rolled["money"] += b.totals.money
-        bucket.rolling = ResourceTotals(**rolled)
+        dropped = buckets[i - window].totals if i >= window else None
+        for key in running:
+            running[key] += getattr(bucket.totals, key)
+            if dropped is not None:
+                running[key] -= getattr(dropped, key)
+        bucket.rolling = ResourceTotals(**{key: total / divisor for key, total in running.items()})
     return buckets
 
 
@@ -256,19 +260,25 @@ def build_aggregates(
     """Total the user's load for every local period that overlaps the window [start, end).
 
     Periods without events come back as zeros, so the periods are consecutive. A period
-    cut by `start` or `end` counts only the part inside the window. Raises
+    cut by `start` or `end` counts only the part inside the window. With `rolling_window`
+    N, each period also gets the average of its last N periods; the N - 1 whole periods
+    before the window are totalled from the user's events for that, then dropped. Raises
     PeriodRangeError for a window that is too long or out of range.
     """
     start, end = as_utc(start), as_utc(end)
-    starts = window_period_starts(start, end, granularity, tz)
+    history = 0 if rolling_window is None else rolling_window - 1
+    starts = window_period_starts(start, end, granularity, tz, history=history)
     if not starts:
         return []
-    occurrences = expand_event_occurrences(db, list_events(db, user_id), start, end)
-    # Expansion includes `end`; the window doesn't, so an event exactly at `end` belongs
-    # to the next window and not to an extra period after this one.
-    in_window = [occ for occ in occurrences if occ.start_at < end]
+    first = starts[history]  # the start of the window's first period
+    occurrences = expand_event_occurrences(db, list_events(db, user_id), starts[0], end)
+    # Count the window and the whole periods before it. A period cut by `start` or `end`
+    # counts only its part in the window, in its bar and its average alike. Expansion
+    # includes `end`; the window doesn't, so an event exactly at `end` belongs to the next
+    # window, not to an extra period here.
+    counted = [occ for occ in occurrences if occ.start_at < first or start <= occ.start_at < end]
     buckets = aggregate(
-        in_window,
+        counted,
         granularity,
         group_by_tag=group_by_tag,
         tz=tz,
@@ -276,4 +286,4 @@ def build_aggregates(
     )
     if rolling_window is not None:
         apply_rolling(buckets, rolling_window)
-    return buckets
+    return buckets[history:]

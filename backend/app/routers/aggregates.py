@@ -39,7 +39,7 @@ def get_aggregates(
     user: User = Depends(get_current_user),
 ) -> list[AggregateBucket]:
     """Sum time/energy/money for every period of the user's zone in [start, end), empty ones
-    as zeros; optionally break down by tag, add rolling totals, or flag budget breaches."""
+    as zeros; optionally break down by tag, add rolling averages, or flag budget breaches."""
     if end < start:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="end must be after start"
