@@ -8,15 +8,18 @@ function tb(tag: string, time: string, energy: string, money: string) {
   return { tag, totals: { time, energy, money } };
 }
 
+// A breakdown row as the API sends it: variance covers only the occurrences with an actual.
 function tbWithActual(
   tag: string,
   energy: string,
-  energyActual: string | null
+  energyActual: string | null,
+  energyVariance: string | null
 ) {
   return {
     tag,
     totals: { time: "0", energy, money: "0" },
     actual: { energy: energyActual, money: null },
+    variance: { energy: energyVariance, money: null },
   };
 }
 
@@ -52,7 +55,7 @@ describe("rollupByTag", () => {
       {
         period: "w1",
         totals: { time: "0", energy: "0", money: "0" },
-        by_tag: [tbWithActual("Family", "5", "7"), tbWithActual("Work", "3", null)],
+        by_tag: [tbWithActual("Family", "5", "7", "2"), tbWithActual("Work", "3", null, null)],
       },
     ];
     const rows = rollupByTag(buckets);
@@ -62,6 +65,27 @@ describe("rollupByTag", () => {
     // Work logged no actual -> absent, not zero.
     expect(byTag.Work.energyActual).toBeNull();
     expect(byTag.Work.energyVariance).toBeNull();
+  });
+
+  it("sums per-week variance instead of subtracting estimates that have no actual", () => {
+    // Week 1: one logged miss of +4 (estimate 2, actual 6) next to an unlogged estimate of 5.
+    // Week 2: no actuals, estimate 3.
+    const buckets: AggregateBucket[] = [
+      {
+        period: "w1",
+        totals: { time: "0", energy: "0", money: "0" },
+        by_tag: [tbWithActual("work", "7", "6", "4")],
+      },
+      {
+        period: "w2",
+        totals: { time: "0", energy: "0", money: "0" },
+        by_tag: [tbWithActual("work", "3", null, null)],
+      },
+    ];
+    const [work] = rollupByTag(buckets);
+    expect(work.energy).toBe(10);
+    expect(work.energyActual).toBe(6);
+    expect(work.energyVariance).toBe(4); // not 6 - 10
   });
 });
 
@@ -77,6 +101,7 @@ vi.mock("../lib/aggregates", () => ({
             tag: "Family",
             totals: { time: "3", energy: "8", money: "15" },
             actual: { energy: "10", money: null },
+            variance: { energy: "2", money: null },
           },
         ],
       },

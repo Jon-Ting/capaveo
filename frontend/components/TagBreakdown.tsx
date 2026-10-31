@@ -56,7 +56,7 @@ export function TagBreakdown() {
                 </td>
                 <td
                   style={{ color: "var(--muted)" }}
-                  title="Logged actual minus estimated; blank until you log actuals"
+                  title="Actual minus estimate, over the events where you logged an actual"
                 >
                   {r.energyVariance === null
                     ? "—"

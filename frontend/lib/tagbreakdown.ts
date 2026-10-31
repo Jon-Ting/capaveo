@@ -8,12 +8,14 @@ export interface TagTotal {
   energy: number;
   money: number;
   // Logged-actual energy summed across buckets; null when no actual was ever logged
-  // for this tag (absent, not zero). energyVariance = energyActual - energy.
+  // for this tag (absent, not zero).
   energyActual: number | null;
+  // Σ(actual − estimate) over the occurrences that logged an energy actual; null if none did.
   energyVariance: number | null;
 }
 
-function addActual(current: number | null, raw: string | null | undefined): number | null {
+// Add a nullable API amount to a running total that stays null until a value arrives.
+function addLogged(current: number | null, raw: string | null | undefined): number | null {
   if (raw === null || raw === undefined) return current;
   return (current ?? 0) + Number(raw);
 }
@@ -29,13 +31,12 @@ export function rollupByTag(buckets: AggregateBucket[]): TagTotal[] {
       cur.time += Number(bd.totals.time);
       cur.energy += Number(bd.totals.energy);
       cur.money += Number(bd.totals.money);
-      cur.energyActual = addActual(cur.energyActual, bd.actual?.energy);
+      cur.energyActual = addLogged(cur.energyActual, bd.actual?.energy);
+      // The API's variance already leaves out occurrences without an actual, whose
+      // estimates must not count as misses, so sum it rather than actual − estimate.
+      cur.energyVariance = addLogged(cur.energyVariance, bd.variance?.energy);
       acc.set(bd.tag, cur);
     }
-  }
-  // Variance is meaningful only where an actual was logged (absent, not zero).
-  for (const t of acc.values()) {
-    t.energyVariance = t.energyActual === null ? null : t.energyActual - t.energy;
   }
   // Sort by absolute energy load (the burnout signal) descending.
   return [...acc.values()].sort((a, b) => Math.abs(b.energy) - Math.abs(a.energy));
