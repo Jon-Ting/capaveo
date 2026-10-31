@@ -29,6 +29,9 @@ const recurringEvent = {
   costs: [],
 };
 
+// A zone that is neither test run's browser zone (UTC, Australia/Sydney).
+const chicagoEvent = { ...editEvent, id: "c1", tz: "America/Chicago" };
+
 let eventForId: (id: string) => typeof editEvent | typeof recurringEvent = () => editEvent;
 
 vi.mock("../lib/events", () => ({
@@ -99,6 +102,29 @@ describe("EventModal start/end validation", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await vi.waitFor(() => expect(createMut.mutateAsync).toHaveBeenCalled());
+  });
+});
+
+describe("EventModal time zone", () => {
+  it("sends the browser's zone for a new event", async () => {
+    createMut.mutateAsync.mockClear();
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Dentist" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(createMut.mutateAsync).toHaveBeenCalled());
+    expect(createMut.mutateAsync.mock.calls[0][0].tz).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone
+    );
+  });
+
+  it("keeps the event's own zone on edit", async () => {
+    eventForId = () => chicagoEvent;
+    updateMut.mutateAsync.mockClear();
+    render(<EventModal eventId="c1" onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
+    expect(updateMut.mutateAsync.mock.calls[0][0].input.tz).toBe("America/Chicago");
+    eventForId = () => editEvent;
   });
 });
 

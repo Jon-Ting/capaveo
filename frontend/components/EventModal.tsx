@@ -18,6 +18,7 @@ import {
   type EventInput,
 } from "../lib/events";
 import { composeRrule, parseRrule, type Freq, type RecurrenceEnd } from "../lib/rrule";
+import { browserTimeZone } from "../lib/timezone";
 
 const FREQ_OPTIONS: { label: string; value: Freq }[] = [
   { label: "Daily", value: "DAILY" },
@@ -184,6 +185,9 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
       title,
       start_at: localInputToIso(start),
       end_at: localInputToIso(end),
+      // The times above were typed in the browser's zone, so a new series repeats there.
+      // An edit keeps the event's own zone.
+      tz: isEdit ? existing?.tz : browserTimeZone(),
       rrule: currentRrule(),
       costs,
       tag_ids: selectedTags,

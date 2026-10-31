@@ -5,6 +5,8 @@ export type ResourceKey = "time" | "energy" | "money";
 export interface User {
   id: string;
   email: string;
+  // IANA zone for the user's days, weeks, months, budgets and forecast.
+  timezone: string;
 }
 
 export interface Tag {

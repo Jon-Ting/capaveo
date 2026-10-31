@@ -33,7 +33,8 @@ export function useLogin() {
 
 export function useRegister() {
   return useMutation({
-    mutationFn: (creds: { email: string; password: string }) =>
+    // `timezone` is the browser's zone; the backend uses UTC when it's missing.
+    mutationFn: (creds: { email: string; password: string; timezone?: string }) =>
       api.post("/auth/register", creds),
   });
 }

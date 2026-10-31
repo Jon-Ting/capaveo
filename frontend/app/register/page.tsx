@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { AuthForm } from "../../components/AuthForm";
 import { useLogin, useRegister } from "../../lib/auth";
+import { browserTimeZone } from "../../lib/timezone";
 
 export default function RegisterPage() {
   const register = useRegister();
@@ -17,7 +18,7 @@ export default function RegisterPage() {
       submitLabel="Register"
       mode="register"
       onSubmit={async (email, password) => {
-        await register.mutateAsync({ email, password });
+        await register.mutateAsync({ email, password, timezone: browserTimeZone() });
         await login.mutateAsync({ email, password });
         router.replace("/dashboard");
       }}
