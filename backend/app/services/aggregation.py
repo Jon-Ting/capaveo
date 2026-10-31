@@ -1,7 +1,7 @@
 """Aggregate event occurrences into per-period resource totals."""
 
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from app.schemas.aggregate import (
@@ -12,6 +12,7 @@ from app.schemas.aggregate import (
     TagBreakdown,
 )
 from app.schemas.event import OccurrenceOut
+from app.services.recurrence import as_utc
 from app.services.timezones import DEFAULT_ZONE, zone_info
 
 Granularity = str  # one of: day, week, month, year
@@ -35,6 +36,45 @@ def bucket_key(dt: datetime, granularity: Granularity, tz: str = DEFAULT_ZONE) -
     if granularity == "year":
         return local.strftime("%Y")
     raise ValueError(f"Unknown granularity: {granularity}")
+
+
+def local_midnight(day: date, tz: str) -> datetime:
+    """Return the UTC instant at which `day` starts in zone `tz`."""
+    # fold=0: if midnight falls in a DST gap, this is the first instant of the day.
+    return datetime.combine(day, time(), tzinfo=zone_info(tz)).astimezone(UTC)
+
+
+def period_start(dt: datetime, granularity: Granularity, tz: str = DEFAULT_ZONE) -> datetime:
+    """Return the UTC start of the local period in zone `tz` that contains the instant `dt`."""
+    day = as_utc(dt).astimezone(zone_info(tz)).date()
+    if granularity == "week":
+        day -= timedelta(days=day.weekday())
+    elif granularity == "month":
+        day = day.replace(day=1)
+    elif granularity == "year":
+        day = day.replace(month=1, day=1)
+    elif granularity != "day":
+        raise ValueError(f"Unknown granularity: {granularity}")
+    return local_midnight(day, tz)
+
+
+def shift_period(
+    start: datetime, granularity: Granularity, steps: int, tz: str = DEFAULT_ZONE
+) -> datetime:
+    """Shift a local period start by whole periods, by calendar date so DST can't skew it."""
+    day = start.astimezone(zone_info(tz)).date()
+    if granularity == "day":
+        day += timedelta(days=steps)
+    elif granularity == "week":
+        day += timedelta(weeks=steps)
+    elif granularity == "month":
+        year, month_index = divmod(day.year * 12 + day.month - 1 + steps, 12)
+        day = date(year, month_index + 1, 1)
+    elif granularity == "year":
+        day = date(day.year + steps, 1, 1)
+    else:
+        raise ValueError(f"Unknown granularity: {granularity}")
+    return local_midnight(day, tz)
 
 
 def _empty_totals() -> dict[str, Decimal]:

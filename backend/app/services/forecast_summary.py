@@ -3,7 +3,7 @@
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
@@ -22,11 +22,10 @@ from app.schemas.forecast import (
     ForecastStatus,
     ForecastSummary,
 )
-from app.services.aggregation import aggregate, bucket_key
+from app.services.aggregation import aggregate, bucket_key, period_start, shift_period
 from app.services.budgets import evaluate_breaches
 from app.services.events import expand_event_occurrences
 from app.services.recurrence import as_utc
-from app.services.timezones import zone_info
 
 _RESOURCE_KEYS: tuple[ForecastResourceKey, ...] = ("time", "energy", "money")
 _NEAR_BUDGET_RATIO = Decimal("0.8")
@@ -53,7 +52,7 @@ def build_forecast_summary(
     forecast_start = _next_period_start(as_of, granularity, tz)
     forecast_starts = _period_starts(forecast_start, granularity, periods + 1, tz)
     forecast_end = forecast_starts[-1]
-    history_start = _shift_period(forecast_start, granularity, -periods, tz)
+    history_start = shift_period(forecast_start, granularity, -periods, tz)
     history_starts = _period_starts(history_start, granularity, periods, tz)
 
     events = list_events(db, user_id)
@@ -113,23 +112,10 @@ def build_forecast_summary(
     )
 
 
-def _local_midnight(day: date, tz: str) -> datetime:
-    """Return the UTC instant at which `day` starts in zone `tz`."""
-    # fold=0: if midnight falls in a DST gap, this is the first instant of the day.
-    return datetime.combine(day, time(), tzinfo=zone_info(tz)).astimezone(UTC)
-
-
 def _next_period_start(now: datetime, granularity: ForecastGranularity, tz: str) -> datetime:
     """Return the next full local period's start, keeping `now` when it is exactly on one."""
-    today = now.astimezone(zone_info(tz)).date()
-    if granularity == "day":
-        first_day = today
-    elif granularity == "week":
-        first_day = today - timedelta(days=today.weekday())
-    else:
-        first_day = today.replace(day=1)
-    start = _local_midnight(first_day, tz)
-    return start if now == start else _shift_period(start, granularity, 1, tz)
+    start = period_start(now, granularity, tz)
+    return start if now == start else shift_period(start, granularity, 1, tz)
 
 
 def _period_starts(
@@ -138,23 +124,8 @@ def _period_starts(
     """Build `count` consecutive local period starts (as UTC) from an aligned boundary."""
     starts = [start]
     for _ in range(1, count):
-        starts.append(_shift_period(starts[-1], granularity, 1, tz))
+        starts.append(shift_period(starts[-1], granularity, 1, tz))
     return starts
-
-
-def _shift_period(
-    start: datetime, granularity: ForecastGranularity, steps: int, tz: str
-) -> datetime:
-    """Shift an aligned local boundary by whole periods, by calendar date so DST can't skew it."""
-    day = start.astimezone(zone_info(tz)).date()
-    if granularity == "day":
-        day += timedelta(days=steps)
-    elif granularity == "week":
-        day += timedelta(weeks=steps)
-    else:
-        year, month_index = divmod(day.year * 12 + day.month - 1 + steps, 12)
-        day = date(year, month_index + 1, 1)
-    return _local_midnight(day, tz)
 
 
 def _densify(

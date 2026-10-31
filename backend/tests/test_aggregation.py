@@ -1,13 +1,13 @@
 """Unit tests for the aggregation service bucketing and summing."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.schemas.event import CostOut, OccurrenceOut, TagRef
-from app.services.aggregation import aggregate, bucket_key
+from app.services.aggregation import aggregate, bucket_key, period_start, shift_period
 
 
 def _occ(start, hours, energy=0, money=0, tags=()):
@@ -87,6 +87,35 @@ def test_bucket_keys_use_the_local_date(
     instant = local.replace(tzinfo=ZoneInfo(tz)).astimezone(UTC)
     keys = [bucket_key(instant, g, tz) for g in ("day", "week", "month", "year")]
     assert keys == [day, week, month, year]
+
+
+@pytest.mark.parametrize(
+    ("granularity", "first_day"),
+    [
+        ("day", datetime(2027, 4, 4)),
+        ("week", datetime(2027, 3, 29)),
+        ("month", datetime(2027, 4, 1)),
+        ("year", datetime(2027, 1, 1)),
+    ],
+)
+def test_period_start_is_local_midnight_of_the_first_day(
+    granularity: str, first_day: datetime
+) -> None:
+    """09:00 on Sun 4 Apr 2027 in Sydney (DST ends that day) is still Saturday in UTC."""
+    instant = datetime(2027, 4, 4, 9, tzinfo=ZoneInfo(SYD)).astimezone(UTC)
+    assert period_start(instant, granularity, SYD) == first_day.replace(tzinfo=ZoneInfo(SYD))
+
+
+def test_shift_period_steps_by_local_calendar_periods() -> None:
+    """A shifted start stays on local midnight, so the week DST starts is 167 hours long."""
+    week = period_start(datetime(2026, 9, 30, tzinfo=UTC), "week", SYD)  # Mon 28 Sep
+    next_week = shift_period(week, "week", 1, SYD)
+    assert next_week - week == timedelta(hours=167)  # Sydney DST starts Sun 4 Oct 2026
+    assert shift_period(next_week, "week", -1, SYD) == week
+
+    year = period_start(datetime(2026, 6, 1, tzinfo=UTC), "year", SYD)
+    assert shift_period(year, "year", 1, SYD) == datetime(2027, 1, 1, tzinfo=ZoneInfo(SYD))
+    assert shift_period(year, "year", -2, SYD) == datetime(2024, 1, 1, tzinfo=ZoneInfo(SYD))
 
 
 def test_aggregate_groups_by_local_week() -> None:
