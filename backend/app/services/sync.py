@@ -40,12 +40,12 @@ from app.services.providers.base import (
     TokenRevokedError,
 )
 from app.services.recurrence import RecurrenceError, as_utc, validate_rrule
+from app.services.timezones import DEFAULT_ZONE, is_valid_zone
 
 logger = logging.getLogger(__name__)
 
 # Column limits we clamp untrusted external strings to (see models/event.py).
 _TITLE_MAX = 255
-_TZ_MAX = 64
 _RRULE_MAX = 1024
 
 
@@ -115,7 +115,8 @@ def _apply_external_fields(event: Event, ext: ExternalEvent) -> None:
     event.start_at = as_utc(ext.start_at)
     event.end_at = as_utc(ext.end_at)
     event.all_day = ext.all_day
-    event.tz = (ext.tz or "UTC")[:_TZ_MAX]
+    # The zone anchors recurrence expansion, so keep only names we can resolve.
+    event.tz = ext.tz if ext.tz and is_valid_zone(ext.tz) else DEFAULT_ZONE
     event.rrule = ext.rrule
     # exdates round-trip as the provider's serialized string (already validated form).
     event.exdates = ext.exdates

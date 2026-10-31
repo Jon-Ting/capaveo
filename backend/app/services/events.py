@@ -18,6 +18,7 @@ from app.schemas.event import (
 )
 from app.services.recurrence import (
     RecurrenceError,
+    as_utc,
     expand_occurrences,
     parse_exdates,
     serialize_exdates,
@@ -123,7 +124,8 @@ def cancel_occurrence(db: Session, event: Event, occurrence_start) -> Event:
     if event.rrule is None:
         raise ValidationError("Event is not recurring")
     cancelled = parse_exdates(event.exdates)
-    cancelled.add(occurrence_start)
+    # Stored as a UTC instant; it must match the expanded occurrence exactly.
+    cancelled.add(as_utc(occurrence_start))
     event.exdates = serialize_exdates(cancelled)
     db.commit()
     db.refresh(event)
@@ -141,6 +143,7 @@ def expand_event_occurrences(db: Session, events, window_start, window_end) -> l
             exdates=event.exdates,
             window_start=window_start,
             window_end=window_end,
+            tz=event.tz,
         )
         duration = event.end_at - event.start_at
         for occ_start in starts:

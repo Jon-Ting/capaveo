@@ -1,8 +1,17 @@
 """RRULE expansion and EXDATE handling (RFC 5545 via python-dateutil)."""
 
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, datetime, timedelta
 
-from dateutil.rrule import rrulestr
+from dateutil.rrule import rrule as RecurrenceRule
+from dateutil.rrule import rruleset, rrulestr
+
+from app.services.timezones import DEFAULT_ZONE, zone_info
+
+logger = logging.getLogger(__name__)
+
+# How far a zone's DST or offset change can move an occurrence (at most 2 h, plus margin).
+_MAX_REANCHOR_SHIFT = timedelta(hours=3)
 
 
 class RecurrenceError(Exception):
@@ -43,6 +52,11 @@ def as_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
+def _local_rule(rrule: str, dtstart: datetime, tz: str) -> RecurrenceRule | rruleset:
+    """Build the rule with `dtstart` in zone `tz`, so it repeats at the same local time."""
+    return rrulestr(rrule, dtstart=as_utc(dtstart).astimezone(zone_info(tz)))
+
+
 def expand_occurrences(
     *,
     dtstart: datetime,
@@ -50,11 +64,13 @@ def expand_occurrences(
     exdates: str | None,
     window_start: datetime,
     window_end: datetime,
+    tz: str = DEFAULT_ZONE,
 ) -> list[datetime]:
-    """Return occurrence start datetimes within [window_start, window_end].
+    """Return occurrence starts (UTC) within [window_start, window_end].
 
     Non-recurring events yield at most their single start. Recurring events are
-    expanded from the rule, minus any cancelled (EXDATE) occurrences.
+    expanded in their own zone `tz`, so a 09:00 series stays at 09:00 local time
+    across DST changes, minus any cancelled (EXDATE) occurrences.
     """
     win_start = as_utc(window_start)
     win_end = as_utc(window_end)
@@ -64,7 +80,28 @@ def expand_occurrences(
         return [start] if win_start <= start <= win_end else []
 
     cancelled = parse_exdates(exdates)
-    rule = rrulestr(rrule, dtstart=start)
+    rule = _local_rule(rrule, start, tz)
     # between() is inclusive on both ends.
-    occurrences = rule.between(win_start, win_end, inc=True)
-    return [as_utc(occ) for occ in occurrences if as_utc(occ) not in cancelled]
+    occurrences = (as_utc(occ) for occ in rule.between(win_start, win_end, inc=True))
+    return [occ for occ in occurrences if occ not in cancelled]
+
+
+def reanchor_exdates(*, dtstart: datetime, rrule: str, exdates: str | None, tz: str) -> str | None:
+    """Move each cancelled instant onto the nearest occurrence of the series expanded in `tz`."""
+    cancelled = parse_exdates(exdates)
+    if not cancelled:
+        return exdates
+    try:
+        rule = _local_rule(rrule, dtstart, tz)
+    except (ValueError, TypeError):
+        logger.warning("Kept cancelled dates of an unparseable rule unchanged")
+        return exdates
+    moved: set[datetime] = set()
+    for instant in cancelled:
+        nearby = rule.between(
+            instant - _MAX_REANCHOR_SHIFT, instant + _MAX_REANCHOR_SHIFT, inc=True
+        )
+        nearest = min(nearby, key=lambda occ: abs(occ - instant), default=None)
+        # No occurrence nearby: the date no longer belongs to the series; keep it as is.
+        moved.add(instant if nearest is None else as_utc(nearest))
+    return serialize_exdates(moved)

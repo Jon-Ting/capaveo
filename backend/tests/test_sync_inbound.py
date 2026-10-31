@@ -163,6 +163,23 @@ def test_bad_rrule_skipped_with_reason(db) -> None:
     assert _events(db, conn.user_id) == []
 
 
+def test_external_zone_is_kept_only_when_valid(db) -> None:
+    """The zone anchors recurrence expansion, so an unknown one is stored as UTC."""
+    conn = _connection(db)
+    sydney = _ext("g-syd", title="Sydney")
+    sydney.tz = "Australia/Sydney"
+    bogus = _ext("g-bogus", title="Bogus")
+    bogus.tz = "Mars/Olympus_Mons"
+    _pull(
+        db,
+        _FakeProvider([ChangeSet(events=[sydney, bogus], next_sync_token="t")]),
+        conn,
+        DirectionResult(),
+    )
+    zones = {e.title: e.tz for e in _events(db, conn.user_id)}
+    assert zones == {"Sydney": "Australia/Sydney", "Bogus": "UTC"}
+
+
 def test_end_before_start_skipped(db) -> None:
     conn = _connection(db)
     bad = _ext("g-x")

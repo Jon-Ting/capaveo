@@ -9,9 +9,12 @@ from app.services.recurrence import (
     RecurrenceError,
     expand_occurrences,
     parse_exdates,
+    reanchor_exdates,
     serialize_exdates,
     validate_rrule,
 )
+
+SYDNEY = ZoneInfo("Australia/Sydney")
 
 
 def _dt(y, m, d, h=9) -> datetime:
@@ -123,3 +126,96 @@ def test_parse_exdates_roundtrip() -> None:
     assert parse_exdates(serialize_exdates(dates)) == dates
     assert parse_exdates(None) == set()
     assert serialize_exdates(set()) is None
+
+
+# --- expansion in the event's own zone ---
+
+
+@pytest.mark.parametrize(
+    ("tz", "first_monday", "window_end"),
+    [
+        # Sydney DST starts Sun 4 Oct 2026 and ends Sun 4 Apr 2027.
+        ("Australia/Sydney", datetime(2026, 9, 28, 9), datetime(2027, 4, 30)),
+        # Chicago DST ends Sun 1 Nov 2026 and starts Sun 14 Mar 2027.
+        ("America/Chicago", datetime(2026, 10, 26, 9), datetime(2027, 3, 31)),
+    ],
+)
+def test_weekly_series_keeps_its_local_time_across_both_dst_changes(
+    tz: str, first_monday: datetime, window_end: datetime
+) -> None:
+    """A weekly 09:00 series stays at 09:00 local; only its UTC instant moves."""
+    zone = ZoneInfo(tz)
+    start = first_monday.replace(tzinfo=zone)
+    occ = expand_occurrences(
+        dtstart=start.astimezone(UTC),
+        rrule="FREQ=WEEKLY",
+        exdates=None,
+        window_start=start,
+        window_end=window_end.replace(tzinfo=zone),
+        tz=tz,
+    )
+    local = [d.astimezone(zone) for d in occ]
+    assert all(d.tzinfo == UTC for d in occ)
+    assert all((d.weekday(), d.hour, d.minute) == (0, 9, 0) for d in local)
+    # The window crosses both changes: the offset flips and comes back.
+    assert len({d.utcoffset() for d in local}) == 2
+    assert local[0].utcoffset() == local[-1].utcoffset()
+
+
+def test_byday_rule_uses_the_local_weekday() -> None:
+    """BYDAY=MO means Monday where the event is, not Monday in UTC (Sunday night there)."""
+    start = datetime(2026, 9, 28, 9, tzinfo=SYDNEY)  # Mon 09:00 = Sun 23:00 UTC
+    occ = expand_occurrences(
+        dtstart=start,
+        rrule="FREQ=WEEKLY;BYDAY=MO;COUNT=3",
+        exdates=None,
+        window_start=start,
+        window_end=datetime(2026, 10, 31, tzinfo=SYDNEY),
+        tz="Australia/Sydney",
+    )
+    assert [d.astimezone(SYDNEY).strftime("%a %d %H:%M") for d in occ] == [
+        "Mon 28 09:00",
+        "Mon 05 09:00",
+        "Mon 12 09:00",
+    ]
+
+
+def test_exdate_cancels_a_local_occurrence_after_dst_starts() -> None:
+    """A cancelled UTC instant matches the occurrence on the far side of a DST change."""
+    start = datetime(2026, 9, 28, 9, tzinfo=SYDNEY)
+    cancelled = datetime(2026, 10, 12, 9, tzinfo=SYDNEY).astimezone(UTC)
+    occ = expand_occurrences(
+        dtstart=start,
+        rrule="FREQ=WEEKLY;COUNT=4",
+        exdates=serialize_exdates({cancelled}),
+        window_start=start,
+        window_end=datetime(2026, 11, 1, tzinfo=SYDNEY),
+        tz="Australia/Sydney",
+    )
+    assert [d.astimezone(SYDNEY).day for d in occ] == [28, 5, 19]
+
+
+def test_reanchor_exdates_moves_cancelled_dates_with_the_series() -> None:
+    """Cancelled dates from a UTC expansion land on the same occurrences in local time."""
+    start = datetime(2026, 9, 28, 9, tzinfo=SYDNEY)  # 23:00 UTC while on AEST
+    # Expanded in UTC, the 12 Oct occurrence was at 23:00 UTC (10:00 AEDT).
+    old_oct_12 = datetime(2026, 10, 11, 23, tzinfo=UTC)
+    not_in_series = datetime(2026, 10, 14, 3, tzinfo=UTC)  # a Wednesday
+    moved = reanchor_exdates(
+        dtstart=start,
+        rrule="FREQ=WEEKLY",
+        exdates=serialize_exdates({start.astimezone(UTC), old_oct_12, not_in_series}),
+        tz="Australia/Sydney",
+    )
+    assert parse_exdates(moved) == {
+        start.astimezone(UTC),  # same offset as the start: unchanged
+        datetime(2026, 10, 11, 22, tzinfo=UTC),  # 09:00 AEDT
+        not_in_series,  # nothing nearby: kept as it was
+    }
+
+
+def test_reanchor_exdates_without_cancelled_dates_is_a_no_op() -> None:
+    assert (
+        reanchor_exdates(dtstart=_dt(2026, 1, 5), rrule="FREQ=DAILY", exdates=None, tz="UTC")
+        is None
+    )

@@ -1,5 +1,8 @@
 """API tests for recurrence: create with rrule, occurrences, cancel."""
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 WEEKLY_EVENT = {
     "title": "Standup",
     "start_at": "2026-01-05T09:00:00+00:00",  # Monday
@@ -121,3 +124,27 @@ def test_updating_rrule_clears_exdates(auth_client) -> None:
     )
     # Daily count=2 from Jan 5 -> Jan 5, Jan 6.
     assert [o["start_at"][:10] for o in resp.json()] == ["2026-01-05", "2026-01-06"]
+
+
+def test_occurrences_keep_local_time_across_dst(auth_client) -> None:
+    """A weekly 09:00 Sydney series still starts at 09:00 local after DST starts."""
+    auth_client.post(
+        "/events",
+        json={
+            **WEEKLY_EVENT,
+            "start_at": "2026-09-28T09:00:00+10:00",  # Monday, AEST
+            "end_at": "2026-09-28T09:30:00+10:00",
+            "tz": "Australia/Sydney",
+        },
+    )
+    resp = auth_client.get(
+        "/events/occurrences",
+        params={"start": "2026-09-27T00:00:00+00:00", "end": "2026-10-13T00:00:00+00:00"},
+    )
+    sydney = ZoneInfo("Australia/Sydney")
+    local = [datetime.fromisoformat(o["start_at"]).astimezone(sydney) for o in resp.json()]
+    assert [d.strftime("%a %d %b %H:%M") for d in local] == [
+        "Mon 28 Sep 09:00",
+        "Mon 05 Oct 09:00",
+        "Mon 12 Oct 09:00",
+    ]
