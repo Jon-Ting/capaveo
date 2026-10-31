@@ -96,6 +96,9 @@ export function LoadView() {
   const budgetLimit = activeBudget ? Number(activeBudget.limit_amount) : null;
 
   const rows = buckets ?? [];
+  // Every period in the window comes back, empty ones as zeros, so the window has no
+  // events only when no period has an occurrence.
+  const noEvents = rows.every((b) => b.occurrence_count === 0);
   // In absolute mode the color scale is anchored to the budget limit (falls back to
   // the relative view max when no budget exists), so colors mean the same across views.
   const max = useMemo(
@@ -214,7 +217,7 @@ export function LoadView() {
         <Loading />
       ) : isError ? (
         <QueryError message="Couldn't load resource data." onRetry={refetch} />
-      ) : rows.length === 0 ? (
+      ) : noEvents ? (
         <p style={{ color: "var(--muted)" }}>No events in this window yet.</p>
       ) : (
         <>

@@ -140,6 +140,42 @@ describe("LoadView", () => {
     expect(screen.getByText(/no budget set/i)).toBeInTheDocument();
   });
 
+  it("shows the empty state when no period in the window has an event", () => {
+    // The API returns every period of the window, so an event-free window is a run of
+    // zero periods rather than an empty list.
+    mockBuckets = ["2026-02-02", "2026-02-09"].map((period) => ({
+      period,
+      totals: { time: "0", energy: "0", money: "0" },
+      occurrence_count: 0,
+      by_tag: null,
+    }));
+    render(<LoadView />);
+    expect(screen.getByText(/no events in this window yet/i)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("charts a window whose events carry no load instead of calling it empty", () => {
+    mockBuckets = [
+      {
+        period: "2026-02-02",
+        totals: { time: "0", energy: "0", money: "0" },
+        occurrence_count: 1,
+        by_tag: null,
+      },
+      {
+        period: "2026-02-09",
+        totals: { time: "0", energy: "0", money: "0" },
+        occurrence_count: 0,
+        by_tag: null,
+      },
+    ];
+    render(<LoadView />);
+    expect(screen.queryByText(/no events in this window yet/i)).not.toBeInTheDocument();
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("2026-02-02")).toBeInTheDocument();
+    expect(within(table).getByText("2026-02-09")).toBeInTheDocument();
+  });
+
   it("shows a retryable error state (not the empty copy) when the query fails", () => {
     mockIsError = true;
     render(<LoadView />);

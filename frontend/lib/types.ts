@@ -93,11 +93,15 @@ export interface BreachMarker {
   overage: string;
 }
 
+// One period of the requested window. Every period in the window is returned, in order;
+// a period with no events has zero totals.
 export interface AggregateBucket {
   period: string;
   totals: ResourceTotals;
   actual?: ActualTotals | null;
   variance?: ResourceVariance | null;
+  // Occurrences starting in this period; 0 for a period with no events.
+  occurrence_count?: number;
   // Trailing-window running totals; null unless a rolling window was requested.
   rolling?: ResourceTotals | null;
   by_tag: TagBreakdown[] | null;
