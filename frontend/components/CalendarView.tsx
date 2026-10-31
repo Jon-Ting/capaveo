@@ -195,6 +195,9 @@ export function CalendarView() {
           ref={calendarRef}
           plugins={[dayGridPlugin, timeGridPlugin, multiMonthPlugin, interactionPlugin]}
           initialView="dayGridMonth"
+          // Weeks run Monday to Sunday, like the backend's weekly totals and
+          // budgets (bucket_key in services/aggregation.py), whatever the locale.
+          firstDay={1}
           datesSet={(arg) => {
             // Keep the picker in sync and extend the fetch window when the user
             // navigates (prev/next/today/view switch) past the loaded range.

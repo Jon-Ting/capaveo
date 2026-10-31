@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mutable mock state so individual tests can vary the events/aggregate mocks.
@@ -20,6 +20,7 @@ vi.mock("../components/EventModal", () => ({
 }));
 
 import { CalendarView } from "../components/CalendarView";
+import { localDateKey } from "../lib/datetime";
 
 // Build day keys in the currently-visible month so the cells are rendered by the
 // default dayGridMonth view (which opens on today's month).
@@ -162,5 +163,60 @@ describe("CalendarView intensity coloring", () => {
     await waitFor(() =>
       expect(tint(container, DRAINING)?.classList.contains("day-intensity--breach")).toBe(true)
     );
+  });
+});
+
+// The local Monday of the week containing `date`: the backend's week key
+// (services/aggregation.py bucket_key).
+function mondayOf(date: Date): string {
+  const daysSinceMonday = (date.getDay() + 6) % 7;
+  return localDateKey(
+    new Date(date.getFullYear(), date.getMonth(), date.getDate() - daysSinceMonday)
+  );
+}
+
+// Weekly totals and budgets run Monday to Sunday, so the calendar's weeks must
+// too. FullCalendar's default (en-US) week starts on Sunday.
+describe("CalendarView week start", () => {
+  beforeEach(() => {
+    mockOccurrences = [];
+    mockBuckets = [];
+  });
+
+  it("starts every month-view row on Monday", () => {
+    const { container } = render(<CalendarView />);
+
+    const headers = container.querySelectorAll("th.fc-col-header-cell");
+    expect(headers).toHaveLength(7);
+    expect(headers[0]).toHaveClass("fc-day-mon");
+    expect(headers[6]).toHaveClass("fc-day-sun");
+
+    // Each week row is the parent of its seven day cells.
+    const rows = new Set(
+      Array.from(container.querySelectorAll("td.fc-daygrid-day"), (td) => td.parentElement!)
+    );
+    expect(rows.size).toBeGreaterThanOrEqual(4);
+    for (const row of rows) {
+      const days = row.querySelectorAll("td.fc-daygrid-day");
+      expect(days).toHaveLength(7);
+      expect(days[0]).toHaveClass("fc-day-mon");
+      expect(days[6]).toHaveClass("fc-day-sun");
+    }
+  });
+
+  it("shows the same Monday-to-Sunday week as the backend in week view", async () => {
+    const { container } = render(<CalendarView />);
+
+    fireEvent.click(screen.getByRole("button", { name: "week" }));
+
+    await waitFor(() =>
+      expect(container.querySelector(".fc-timeGridWeek-view")).not.toBeNull()
+    );
+    const days = Array.from(
+      container.querySelectorAll("th.fc-col-header-cell"),
+      (th) => th.getAttribute("data-date")
+    );
+    expect(days).toHaveLength(7);
+    expect(days[0]).toBe(mondayOf(new Date()));
   });
 });
