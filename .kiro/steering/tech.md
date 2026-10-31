@@ -7,7 +7,8 @@
 - **Pydantic v2** for schemas.
 - **Postgres**.
 - **python-dateutil** for RFC 5545 RRULE expansion. EXDATE cancels a single occurrence.
-  Per-occurrence field overrides are out of scope (V2).
+  Actuals are logged per occurrence (`occurrence_actuals`); per-occurrence field overrides
+  are out of scope (V2).
 - Auth: OAuth2 password flow + JWT via **PyJWT**, password hashing via
   **passlib[bcrypt]**. A `get_current_user` dependency; every data query scoped to the
   current user. Store JWT in an httpOnly cookie where practical.
