@@ -111,6 +111,27 @@ def test_reanchored_series_keeps_local_time_and_its_cancelled_date(
     ]
 
 
+def test_reanchored_series_keeps_its_logged_actuals(legacy_client: Any) -> None:
+    """An actual on the 12 Oct occurrence (23:00 UTC) moves with it to 09:00 AEDT (22:00 UTC)."""
+    eid = _mk_event(legacy_client, "standup", rrule="FREQ=WEEKLY;COUNT=4")
+    logged = legacy_client.put(
+        f"/events/{eid}/actuals",
+        json={
+            "occurrence_start": "2026-10-11T23:00:00+00:00",
+            "actuals": [{"resource_key": "energy", "actual_amount": "4"}],
+        },
+    )
+    assert logged.status_code == 200
+
+    legacy_client.patch("/auth/me", json={"timezone": "Australia/Sydney"})
+
+    actuals = legacy_client.get(
+        f"/events/{eid}/actuals", params={"occurrence_start": "2026-10-11T22:00:00+00:00"}
+    )
+    assert actuals.status_code == 200
+    assert actuals.json()["actuals"] == [{"resource_key": "energy", "actual_amount": "4.00"}]
+
+
 def test_choosing_utc_keeps_the_fix_for_a_later_real_zone(legacy_client: Any, db: Any) -> None:
     _mk_event(legacy_client, "one-off")
     legacy_client.patch("/auth/me", json={"timezone": "UTC"})

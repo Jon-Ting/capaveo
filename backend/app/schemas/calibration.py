@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 
 class CalibrationStatOut(BaseModel):
-    """Estimation-accuracy summary for one resource over events with logged actuals.
+    """Estimation-accuracy summary for one resource over occurrences with logged actuals.
 
     Positive mean_signed_error means actuals exceeded estimates (under-estimating).
     """

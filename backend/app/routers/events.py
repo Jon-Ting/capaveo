@@ -19,6 +19,7 @@ from app.schemas.event import (
     ImportSummaryOut,
     OccurrenceOut,
 )
+from app.schemas.occurrence_actual import OccurrenceActualsIn, OccurrenceActualsOut
 from app.services.csv_export import events_to_csv
 from app.services.csv_import import CsvImportError, import_events_from_csv
 from app.services.events import (
@@ -29,6 +30,11 @@ from app.services.events import (
     expand_event_occurrences,
     serialize_event,
     update_event,
+)
+from app.services.occurrence_actuals import (
+    OccurrenceError,
+    get_occurrence_actuals,
+    set_occurrence_actuals,
 )
 
 logger = logging.getLogger(__name__)
@@ -158,6 +164,40 @@ def cancel_one_occurrence(
     except ValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return serialize_event(db, event)
+
+
+@router.get("/{event_id}/actuals", response_model=OccurrenceActualsOut)
+def read_actuals(
+    event_id: uuid.UUID,
+    occurrence_start: datetime,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> OccurrenceActualsOut:
+    """Fetch what one occurrence of an event really cost."""
+    event = _get_owned_event(db, user, event_id)
+    try:
+        return get_occurrence_actuals(db, event, occurrence_start)
+    except OccurrenceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+
+@router.put("/{event_id}/actuals", response_model=OccurrenceActualsOut)
+def replace_actuals(
+    event_id: uuid.UUID,
+    payload: OccurrenceActualsIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> OccurrenceActualsOut:
+    """Replace what one occurrence of an event really cost (a resource left out is cleared)."""
+    event = _get_owned_event(db, user, event_id)
+    try:
+        return set_occurrence_actuals(db, event, payload)
+    except OccurrenceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models.event import Event
 from app.models.synced_event import SyncedEvent
 from app.models.user import User
+from app.services.occurrence_actuals import reanchor_actuals
 from app.services.recurrence import reanchor_exdates
 from app.services.timezones import DEFAULT_ZONE
 
@@ -44,9 +45,11 @@ def _reanchor_legacy_events(db: Session, user_id: uuid.UUID, zone: str) -> int:
     ).all()
     for event in events:
         if event.rrule is not None:
-            # The series now repeats at local time, so cancelled dates move with it.
+            # The series now repeats at local time, so cancelled dates and logged actuals
+            # move with it.
             event.exdates = reanchor_exdates(
                 dtstart=event.start_at, rrule=event.rrule, exdates=event.exdates, tz=zone
             )
+            reanchor_actuals(event, zone)
         event.tz = zone
     return len(events)

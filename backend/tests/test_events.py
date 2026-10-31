@@ -27,7 +27,8 @@ def test_create_event_with_costs(auth_client) -> None:
     assert body["duration_hours"] == 2.0
     costs = {c["resource_key"]: c["estimated_amount"] for c in body["costs"]}
     assert costs == {"energy": "3.00", "money": "50.00"}
-    assert all(c["actual_amount"] is None for c in body["costs"])
+    # Estimates only: actuals are logged per occurrence (/events/{id}/actuals).
+    assert all("actual_amount" not in c for c in body["costs"])
 
 
 def test_negative_energy_allowed(auth_client) -> None:

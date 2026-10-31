@@ -95,9 +95,14 @@ def client(db):
     app.dependency_overrides.clear()
 
 
-def register_and_login(client, email: str, password: str = "supersecret1") -> None:
-    """Register a user and set the auth cookie on the client."""
-    client.post("/auth/register", json={"email": email, "password": password})
+def register_and_login(
+    client, email: str, password: str = "supersecret1", timezone: str | None = None
+) -> None:
+    """Register a user (optionally in an IANA zone) and set the auth cookie on the client."""
+    payload = {"email": email, "password": password}
+    if timezone is not None:
+        payload["timezone"] = timezone
+    client.post("/auth/register", json=payload)
     client.post("/auth/login", json={"email": email, "password": password})
 
 
@@ -105,4 +110,11 @@ def register_and_login(client, email: str, password: str = "supersecret1") -> No
 def auth_client(client):
     """A client already authenticated as the default test user."""
     register_and_login(client, "owner@example.com")
+    return client
+
+
+@pytest.fixture
+def sydney_client(client):
+    """A client authenticated as a user whose zone is Australia/Sydney."""
+    register_and_login(client, "sydney@example.com", timezone="Australia/Sydney")
     return client

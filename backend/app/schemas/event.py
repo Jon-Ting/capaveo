@@ -13,19 +13,15 @@ INPUT_RESOURCE_KEYS = ("energy", "money")
 
 
 class CostIn(BaseModel):
-    """An estimated cost for one resource; actual_amount is optional, user-initiated."""
+    """An estimated cost for one resource. Actuals are logged per occurrence instead."""
 
     resource_key: str = Field(pattern="^(energy|money)$")
     estimated_amount: Decimal
-    actual_amount: Decimal | None = None
 
     @model_validator(mode="after")
     def _money_non_negative(self) -> "CostIn":
-        if self.resource_key == "money":
-            if self.estimated_amount < 0:
-                raise ValueError("money cost cannot be negative")
-            if self.actual_amount is not None and self.actual_amount < 0:
-                raise ValueError("money actual cannot be negative")
+        if self.resource_key == "money" and self.estimated_amount < 0:
+            raise ValueError("money cost cannot be negative")
         return self
 
 
@@ -59,11 +55,16 @@ class EventUpdate(EventBase):
     tag_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
-class CostOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+class EstimateOut(BaseModel):
+    """An event's estimate for one resource."""
 
     resource_key: str
     estimated_amount: Decimal
+
+
+class CostOut(EstimateOut):
+    """One occurrence's estimate plus the actual logged for that occurrence, if any."""
+
     actual_amount: Decimal | None = None
 
 
@@ -88,7 +89,7 @@ class EventOut(BaseModel):
     tz: str
     rrule: str | None = None
     duration_hours: float
-    costs: list[CostOut]
+    costs: list[EstimateOut]
     tags: list[TagRef]
 
 

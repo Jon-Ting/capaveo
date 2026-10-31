@@ -1,6 +1,7 @@
 """RRULE expansion and EXDATE handling (RFC 5545 via python-dateutil)."""
 
 import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 from dateutil.rrule import rrule as RecurrenceRule
@@ -86,22 +87,59 @@ def expand_occurrences(
     return [occ for occ in occurrences if occ not in cancelled]
 
 
+def reanchor_instants(
+    *, dtstart: datetime, rrule: str, instants: Iterable[datetime], tz: str
+) -> dict[datetime, datetime] | None:
+    """Map each instant (UTC) to the nearest occurrence of the series expanded in `tz`.
+
+    An instant with no occurrence within 3 h maps to itself. Returns None if the rule
+    can't be parsed.
+    """
+    try:
+        rule = _local_rule(rrule, dtstart, tz)
+    except (ValueError, TypeError):
+        return None
+    moved: dict[datetime, datetime] = {}
+    for instant in map(as_utc, instants):
+        nearby = rule.between(
+            instant - _MAX_REANCHOR_SHIFT, instant + _MAX_REANCHOR_SHIFT, inc=True
+        )
+        nearest = min(nearby, key=lambda occ: abs(occ - instant), default=None)
+        # No occurrence nearby: the instant no longer belongs to the series; keep it as is.
+        moved[instant] = instant if nearest is None else as_utc(nearest)
+    return moved
+
+
 def reanchor_exdates(*, dtstart: datetime, rrule: str, exdates: str | None, tz: str) -> str | None:
     """Move each cancelled instant onto the nearest occurrence of the series expanded in `tz`."""
     cancelled = parse_exdates(exdates)
     if not cancelled:
         return exdates
+    moved = reanchor_instants(dtstart=dtstart, rrule=rrule, instants=cancelled, tz=tz)
+    if moved is None:
+        logger.warning("Kept cancelled dates of an unparseable rule unchanged")
+        return exdates
+    return serialize_exdates(set(moved.values()))
+
+
+def last_started_occurrence(
+    *, dtstart: datetime, rrule: str, exdates: str | None, tz: str, as_of: datetime
+) -> datetime | None:
+    """Return the series' last live occurrence starting by `as_of`, else its first live one.
+
+    None if the rule can't be parsed or every occurrence is cancelled.
+    """
+    cancelled = parse_exdates(exdates)
     try:
         rule = _local_rule(rrule, dtstart, tz)
     except (ValueError, TypeError):
-        logger.warning("Kept cancelled dates of an unparseable rule unchanged")
-        return exdates
-    moved: set[datetime] = set()
-    for instant in cancelled:
-        nearby = rule.between(
-            instant - _MAX_REANCHOR_SHIFT, instant + _MAX_REANCHOR_SHIFT, inc=True
-        )
-        nearest = min(nearby, key=lambda occ: abs(occ - instant), default=None)
-        # No occurrence nearby: the date no longer belongs to the series; keep it as is.
-        moved.add(instant if nearest is None else as_utc(nearest))
-    return serialize_exdates(moved)
+        return None
+    as_of = as_utc(as_of)
+    latest: datetime | None = None
+    for occurrence in map(as_utc, rule):
+        if occurrence in cancelled:
+            continue
+        if occurrence > as_of:
+            return latest or occurrence
+        latest = occurrence
+    return latest

@@ -69,33 +69,104 @@ def test_import_happy_path(auth_client) -> None:
     assert costs["money"]["estimated_amount"] == "40.00"
 
 
-def test_export_then_import_round_trips(auth_client) -> None:
-    tid = auth_client.post("/tags", json={"name": "Family", "kind": "people"}).json()["id"]
-    auth_client.post(
+def _actuals(client, event_id: str, occurrence_start: str) -> dict[str, str]:
+    resp = client.get(f"/events/{event_id}/actuals", params={"occurrence_start": occurrence_start})
+    assert resp.status_code == 200
+    return {a["resource_key"]: a["actual_amount"] for a in resp.json()["actuals"]}
+
+
+def test_export_then_import_round_trips(sydney_client) -> None:
+    tid = sydney_client.post("/tags", json={"name": "Family", "kind": "people"}).json()["id"]
+    sydney_client.post(
         "/events",
         json={
             "title": "Client meeting",
-            "start_at": "2026-01-05T09:00:00+00:00",
-            "end_at": "2026-01-05T11:00:00+00:00",
+            "start_at": "2026-01-05T09:00:00+11:00",
+            "end_at": "2026-01-05T11:00:00+11:00",
             "rrule": "FREQ=WEEKLY",
-            "costs": [{"resource_key": "energy", "estimated_amount": "3", "actual_amount": "5"}],
+            "costs": [{"resource_key": "energy", "estimated_amount": "3"}],
             "tag_ids": [tid],
         },
     )
-    exported = auth_client.get("/events/export.csv").text
+    one_off = sydney_client.post(
+        "/events",
+        json={
+            "title": "Dinner",
+            "start_at": "2026-01-09T19:00:00+11:00",
+            "end_at": "2026-01-09T21:00:00+11:00",
+        },
+    ).json()["id"]
+    sydney_client.put(
+        f"/events/{one_off}/actuals",
+        json={
+            "occurrence_start": "2026-01-09T08:00:00Z",
+            "actuals": [{"resource_key": "money", "actual_amount": "95.50"}],
+        },
+    )
+    exported = sydney_client.get("/events/export.csv").text
     # Import the exported CSV into a second, clean user.
     from tests.conftest import register_and_login
 
-    auth_client.post("/auth/logout")
-    auth_client.cookies.clear()
-    register_and_login(auth_client, "b@example.com")
-    resp = _upload(auth_client, exported)
+    sydney_client.post("/auth/logout")
+    sydney_client.cookies.clear()
+    register_and_login(sydney_client, "b@example.com")
+    resp = _upload(sydney_client, exported)
     assert resp.status_code == 200
-    assert resp.json()["imported"] == 1
-    ev = auth_client.get("/events").json()[0]
-    assert ev["title"] == "Client meeting"
+    assert resp.json()["imported"] == 2
+    events = {e["title"]: e for e in sydney_client.get("/events").json()}
+    ev = events["Client meeting"]
     assert ev["rrule"] == "FREQ=WEEKLY"
+    assert ev["tz"] == "Australia/Sydney"
     assert {t["name"] for t in ev["tags"]} == {"Family"}
+    # The one-off event's actual comes back on its start.
+    assert _actuals(sydney_client, events["Dinner"]["id"], "2026-01-09T08:00:00Z") == {
+        "money": "95.50"
+    }
+
+
+def test_import_puts_a_one_off_rows_actuals_on_its_start(auth_client) -> None:
+    csv_text = HEADER_LINE + "\n" + _row(energy_act="5", money_act="55") + "\n"
+    assert _upload(auth_client, csv_text).json()["imported"] == 1
+    ev = auth_client.get("/events").json()[0]
+    assert _actuals(auth_client, ev["id"], "2026-01-05T09:00:00Z") == {
+        "energy": "5.00",
+        "money": "55.00",
+    }
+
+
+def test_import_puts_a_series_rows_actual_on_its_latest_started_occurrence(auth_client) -> None:
+    """An older export's series-wide actual goes on one occurrence, as the migration did."""
+    past = _row(
+        title="Past",
+        start="2025-01-06T09:00:00+00:00",
+        end="2025-01-06T10:00:00+00:00",
+        rrule="FREQ=WEEKLY;COUNT=4",
+        energy_act="5",
+    )
+    future = _row(
+        title="Future",
+        start="2099-01-05T09:00:00+00:00",
+        end="2099-01-05T10:00:00+00:00",
+        rrule="FREQ=WEEKLY",
+        energy_act="7",
+    )
+    assert (
+        _upload(auth_client, "\n".join([HEADER_LINE, past, future]) + "\n").json()["imported"] == 2
+    )
+    ids = {e["title"]: e["id"] for e in auth_client.get("/events").json()}
+    # All four occurrences have started, so the last one takes it.
+    assert _actuals(auth_client, ids["Past"], "2025-01-27T09:00:00Z") == {"energy": "5.00"}
+    assert _actuals(auth_client, ids["Past"], "2025-01-06T09:00:00Z") == {}
+    # None has started yet, so the first one takes it.
+    assert _actuals(auth_client, ids["Future"], "2099-01-05T09:00:00Z") == {"energy": "7.00"}
+
+
+def test_import_skips_a_row_with_a_negative_money_actual(auth_client) -> None:
+    csv_text = HEADER_LINE + "\n" + _row(money_act="-1") + "\n"
+    body = _upload(auth_client, csv_text).json()
+    assert body["imported"] == 0
+    assert body["skipped"] == 1
+    assert auth_client.get("/events").json() == []
 
 
 @pytest.mark.parametrize("text", ["=1+1", "-2 days", "'Twas", "'=x", "Lunch"])

@@ -1,4 +1,4 @@
-"""Event and per-resource cost models."""
+"""Event and per-resource estimated cost models."""
 
 import uuid
 from datetime import datetime
@@ -45,6 +45,10 @@ class Event(Base):
     costs: Mapped[list["EventCost"]] = relationship(
         back_populates="event", cascade="all, delete-orphan"
     )
+    # What single occurrences really cost; estimates stay series-wide in `costs`.
+    actuals: Mapped[list["OccurrenceActual"]] = relationship(  # noqa: F821
+        back_populates="event", cascade="all, delete-orphan"
+    )
     tags: Mapped[list["Tag"]] = relationship(  # noqa: F821
         secondary=event_tag, back_populates="events"
     )
@@ -53,6 +57,8 @@ class Event(Base):
 
 
 class EventCost(Base):
+    """An event's estimate for one resource, shared by all its occurrences."""
+
     __tablename__ = "event_costs"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -61,8 +67,6 @@ class EventCost(Base):
     )
     resource_type_id: Mapped[int] = mapped_column(ForeignKey("resource_types.id"))
     estimated_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
-    # Optional, user-initiated. Null until the user chooses to log the actual.
-    actual_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
 
     event: Mapped["Event"] = relationship(back_populates="costs")
     resource_type: Mapped["ResourceType"] = relationship()  # noqa: F821

@@ -25,7 +25,7 @@ def get_calibration(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> CalibrationReportOut:
-    """Estimation bias for the current user, per resource and per tag."""
+    """Estimation bias for the current user, per resource and per tag (by occurrence start)."""
     if start is not None and end is not None and end < start:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="end must be after start"

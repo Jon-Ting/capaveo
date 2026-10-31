@@ -17,8 +17,10 @@ from sqlalchemy.orm import Session
 
 from app.models.tag import Tag
 from app.schemas.event import CostIn, EventCreate
+from app.schemas.occurrence_actual import ActualIn
 from app.services.csv_export import CSV_HEADERS, unescape_cell
 from app.services.events import ValidationError, create_event
+from app.services.occurrence_actuals import restore_event_actuals
 
 logger = logging.getLogger(__name__)
 
@@ -59,21 +61,25 @@ def _datetime(raw: str, field_name: str) -> datetime:
 
 
 def _costs_from_row(row: dict[str, str]) -> list[CostIn]:
-    """Build energy/money cost inputs from a row; blank amounts are omitted."""
+    """Build energy/money estimate inputs from a row; blank amounts are omitted."""
     costs: list[CostIn] = []
     for key in ("energy", "money"):
         est = (row.get(f"{key}_estimated") or "").strip()
-        act = (row.get(f"{key}_actual") or "").strip()
-        if not est and not act:
-            continue
-        costs.append(
-            CostIn(
-                resource_key=key,
-                estimated_amount=_decimal(est, f"{key}_estimated") if est else Decimal("0"),
-                actual_amount=_decimal(act, f"{key}_actual") if act else None,
+        if est:
+            costs.append(
+                CostIn(resource_key=key, estimated_amount=_decimal(est, f"{key}_estimated"))
             )
-        )
     return costs
+
+
+def _actuals_from_row(row: dict[str, str]) -> list[ActualIn]:
+    """Build energy/money actual inputs from a row; blank amounts are omitted."""
+    actuals: list[ActualIn] = []
+    for key in ("energy", "money"):
+        act = (row.get(f"{key}_actual") or "").strip()
+        if act:
+            actuals.append(ActualIn(resource_key=key, actual_amount=_decimal(act, f"{key}_actual")))
+    return actuals
 
 
 def _resolve_tag_ids(db: Session, user_id: uuid.UUID, raw_tags: str) -> list[uuid.UUID]:
@@ -125,7 +131,8 @@ def import_events_from_csv(
 ) -> ImportSummary:
     """Import events from CSV text. One row per event; bad rows are skipped with a reason.
 
-    duration_hours in the file is informational; start_at/end_at define the event.
+    duration_hours in the file is informational; start_at/end_at define the event. A row's
+    actuals go on one occurrence (see restore_event_actuals).
     """
     if len(text.encode("utf-8")) > MAX_BYTES:
         raise CsvImportError(f"CSV exceeds the {MAX_BYTES}-byte limit")
@@ -142,8 +149,12 @@ def import_events_from_csv(
         if i > MAX_ROWS:
             raise CsvImportError(f"CSV exceeds the {MAX_ROWS}-row limit")
         try:
+            # Validate the whole row before anything is saved.
             payload = _event_from_row(db, user_id, row)
-            create_event(db, user_id, payload, default_tz=default_tz)
+            actuals = _actuals_from_row(row)
+            event = create_event(db, user_id, payload, default_tz=default_tz)
+            if actuals:
+                restore_event_actuals(db, event, actuals)
             summary.imported += 1
         except (ValidationError, ValueError) as exc:
             db.rollback()  # discard the partial row (including any flushed tags)

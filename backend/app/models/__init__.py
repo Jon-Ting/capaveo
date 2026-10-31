@@ -3,6 +3,7 @@
 from app.models.budget import Budget
 from app.models.calendar_connection import CalendarConnection
 from app.models.event import Event, EventCost
+from app.models.occurrence_actual import OccurrenceActual
 from app.models.resource_type import ResourceType
 from app.models.synced_event import SyncedEvent
 from app.models.tag import Tag, event_tag
@@ -13,6 +14,7 @@ __all__ = [
     "ResourceType",
     "Event",
     "EventCost",
+    "OccurrenceActual",
     "Tag",
     "event_tag",
     "Budget",
