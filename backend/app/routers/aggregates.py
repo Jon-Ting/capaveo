@@ -38,8 +38,8 @@ def get_aggregates(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[AggregateBucket]:
-    """Sum time/energy/money per period; optionally break down by tag, add rolling totals,
-    or flag budget breaches."""
+    """Sum time/energy/money per period of the user's zone; optionally break down by tag,
+    add rolling totals, or flag budget breaches."""
     if end < start:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="end must be after start"
@@ -49,7 +49,7 @@ def get_aggregates(
     # Tag-scoped budgets need the per-tag breakdown to evaluate against.
     budgets = list_budgets(db, user.id) if include_breaches else []
     need_tags = group_by == "tag" or any(b.tag_id is not None for b in budgets)
-    buckets = aggregate(occurrences, granularity, group_by_tag=need_tags)
+    buckets = aggregate(occurrences, granularity, group_by_tag=need_tags, tz=user.timezone)
     if rolling_window is not None:
         buckets = apply_rolling(buckets, rolling_window)
     if include_breaches and budgets:

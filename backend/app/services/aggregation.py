@@ -1,7 +1,7 @@
 """Aggregate event occurrences into per-period resource totals."""
 
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from app.schemas.aggregate import (
@@ -12,6 +12,7 @@ from app.schemas.aggregate import (
     TagBreakdown,
 )
 from app.schemas.event import OccurrenceOut
+from app.services.timezones import DEFAULT_ZONE, zone_info
 
 Granularity = str  # one of: day, week, month, year
 VALID_GRANULARITIES = ("day", "week", "month", "year")
@@ -20,19 +21,19 @@ VALID_GRANULARITIES = ("day", "week", "month", "year")
 ACTUAL_RESOURCE_KEYS = ("energy", "money")
 
 
-def bucket_key(dt: datetime, granularity: Granularity) -> str:
-    """Return the canonical bucket label for a datetime at the given granularity."""
-    dt = dt.astimezone(UTC)
+def bucket_key(dt: datetime, granularity: Granularity, tz: str = DEFAULT_ZONE) -> str:
+    """Return the period key for an instant, using its local date in the user's zone `tz`."""
+    local = dt.astimezone(zone_info(tz))
     if granularity == "day":
-        return dt.strftime("%Y-%m-%d")
+        return local.strftime("%Y-%m-%d")
     if granularity == "week":
-        # ISO week, anchored to that week's Monday for a sortable, unambiguous key.
-        monday = (dt - timedelta(days=dt.weekday())).date()
+        # ISO week, anchored to that week's local Monday for a sortable, unambiguous key.
+        monday = local.date() - timedelta(days=local.weekday())
         return monday.strftime("%Y-%m-%d")
     if granularity == "month":
-        return dt.strftime("%Y-%m")
+        return local.strftime("%Y-%m")
     if granularity == "year":
-        return dt.strftime("%Y")
+        return local.strftime("%Y")
     raise ValueError(f"Unknown granularity: {granularity}")
 
 
@@ -82,13 +83,16 @@ def aggregate(
     occurrences: list[OccurrenceOut],
     granularity: Granularity,
     group_by_tag: bool = False,
+    tz: str = DEFAULT_ZONE,
 ) -> list[AggregateBucket]:
     """Group occurrences into period buckets with per-resource estimated/actual totals.
 
-    Each bucket carries estimated totals, logged-actual totals (absent where no actual
-    was logged), and the estimated-vs-actual variance. When group_by_tag is set, each
-    bucket also carries a per-tag breakdown; an occurrence with multiple tags contributes
-    to each of its tags, and an untagged occurrence is grouped under '(untagged)'.
+    Periods are local days, weeks (from Monday 00:00), months and years in the user's
+    zone `tz`. Each bucket carries estimated totals, logged-actual totals (absent where
+    no actual was logged), and the estimated-vs-actual variance. When group_by_tag is
+    set, each bucket also carries a per-tag breakdown; an occurrence with multiple tags
+    contributes to each of its tags, and an untagged occurrence is grouped under
+    '(untagged)'.
     """
     if granularity not in VALID_GRANULARITIES:
         raise ValueError(f"Unknown granularity: {granularity}")
@@ -97,7 +101,7 @@ def aggregate(
     tag_buckets: dict[str, dict[str, _Accumulator]] = defaultdict(lambda: defaultdict(_Accumulator))
 
     for occ in occurrences:
-        key = bucket_key(occ.start_at, granularity)
+        key = bucket_key(occ.start_at, granularity, tz)
         buckets[key].add(occ)
         if group_by_tag:
             labels = [t.name for t in occ.tags] or ["(untagged)"]

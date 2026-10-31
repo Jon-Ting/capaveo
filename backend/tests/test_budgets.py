@@ -221,3 +221,26 @@ def test_granularity_mismatch_no_breach(auth_client) -> None:
         params={**WINDOW, "granularity": "month", "include_breaches": "true"},
     )
     assert resp.json()[0]["breaches"] is None
+
+
+def test_weekly_budget_uses_the_users_local_week(auth_client) -> None:
+    """Mon 08:00 and Sun 20:00 in Sydney share a local week, though UTC splits them."""
+    auth_client.patch("/auth/me", json={"timezone": "Australia/Sydney"})
+    auth_client.post(
+        "/budgets",
+        json={"resource_key": "energy", "granularity": "week", "limit_amount": "5"},
+    )
+    _mk_event(auth_client, "2026-11-09T08:00:00+11:00", "2026-11-09T09:00:00+11:00", "3")
+    _mk_event(auth_client, "2026-11-15T20:00:00+11:00", "2026-11-15T21:00:00+11:00", "3")
+    resp = auth_client.get(
+        "/aggregates",
+        params={
+            "start": "2026-11-01T00:00:00+11:00",
+            "end": "2026-12-01T00:00:00+11:00",
+            "granularity": "week",
+            "include_breaches": "true",
+        },
+    )
+    buckets = resp.json()
+    assert [(b["period"], float(b["totals"]["energy"])) for b in buckets] == [("2026-11-09", 6.0)]
+    assert float(buckets[0]["breaches"][0]["actual"]) == 6.0

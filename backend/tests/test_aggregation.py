@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -45,6 +46,57 @@ def test_bucket_key_week_anchors_to_monday() -> None:
 def test_bucket_key_month_year() -> None:
     assert bucket_key(_dt(2026, 3, 15), "month") == "2026-03"
     assert bucket_key(_dt(2026, 3, 15), "year") == "2026"
+
+
+SYD = "Australia/Sydney"
+CHI = "America/Chicago"
+
+
+@pytest.mark.parametrize(
+    ("tz", "local", "day", "week", "month", "year"),
+    [
+        # Sydney DST starts Sun 4 Oct 2026: before, after, and late on the change day.
+        (SYD, datetime(2026, 10, 4, 0, 30), "2026-10-04", "2026-09-28", "2026-10", "2026"),
+        (SYD, datetime(2026, 10, 4, 9, 0), "2026-10-04", "2026-09-28", "2026-10", "2026"),
+        (SYD, datetime(2026, 10, 4, 23, 30), "2026-10-04", "2026-09-28", "2026-10", "2026"),
+        # Monday 00:30 local is still Sunday in UTC; it starts the new local week.
+        (SYD, datetime(2026, 10, 5, 0, 30), "2026-10-05", "2026-10-05", "2026-10", "2026"),
+        (SYD, datetime(2026, 11, 9, 9, 0), "2026-11-09", "2026-11-09", "2026-11", "2026"),
+        (SYD, datetime(2027, 1, 1, 0, 30), "2027-01-01", "2026-12-28", "2027-01", "2027"),
+        # Sydney DST ends Sun 4 Apr 2027.
+        (SYD, datetime(2027, 4, 4, 0, 30), "2027-04-04", "2027-03-29", "2027-04", "2027"),
+        (SYD, datetime(2027, 4, 4, 9, 0), "2027-04-04", "2027-03-29", "2027-04", "2027"),
+        (SYD, datetime(2027, 4, 4, 23, 30), "2027-04-04", "2027-03-29", "2027-04", "2027"),
+        # Chicago: 23:30 on Sat 31 Oct is already 1 Nov in UTC.
+        (CHI, datetime(2026, 10, 31, 23, 30), "2026-10-31", "2026-10-26", "2026-10", "2026"),
+        # Chicago DST ends Sun 1 Nov 2026.
+        (CHI, datetime(2026, 11, 1, 0, 30), "2026-11-01", "2026-10-26", "2026-11", "2026"),
+        (CHI, datetime(2026, 11, 1, 9, 0), "2026-11-01", "2026-10-26", "2026-11", "2026"),
+        (CHI, datetime(2026, 11, 1, 23, 30), "2026-11-01", "2026-10-26", "2026-11", "2026"),
+        (CHI, datetime(2026, 12, 31, 23, 30), "2026-12-31", "2026-12-28", "2026-12", "2026"),
+        # Chicago DST starts Sun 14 Mar 2027.
+        (CHI, datetime(2027, 3, 14, 0, 30), "2027-03-14", "2027-03-08", "2027-03", "2027"),
+        (CHI, datetime(2027, 3, 14, 9, 0), "2027-03-14", "2027-03-08", "2027-03", "2027"),
+        (CHI, datetime(2027, 3, 14, 23, 30), "2027-03-14", "2027-03-08", "2027-03", "2027"),
+    ],
+)
+def test_bucket_keys_use_the_local_date(
+    tz: str, local: datetime, day: str, week: str, month: str, year: str
+) -> None:
+    """Every period key follows the local calendar, whatever the UTC date is."""
+    instant = local.replace(tzinfo=ZoneInfo(tz)).astimezone(UTC)
+    keys = [bucket_key(instant, g, tz) for g in ("day", "week", "month", "year")]
+    assert keys == [day, week, month, year]
+
+
+def test_aggregate_groups_by_local_week() -> None:
+    """Monday 09:00 in Sydney is Sunday 22:00 UTC; it belongs to the Monday's week."""
+    monday_morning = datetime(2026, 11, 9, 9, tzinfo=ZoneInfo(SYD))
+    sunday_night = datetime(2026, 11, 15, 23, 30, tzinfo=ZoneInfo(SYD))
+    result = aggregate(
+        [_occ(monday_morning, 1.0, energy=2), _occ(sunday_night, 1.0, energy=3)], "week", tz=SYD
+    )
+    assert [(b.period, b.totals.energy) for b in result] == [("2026-11-09", Decimal("5"))]
 
 
 def test_bad_granularity_raises() -> None:

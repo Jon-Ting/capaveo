@@ -76,6 +76,18 @@ def test_group_by_tag(auth_client) -> None:
     assert float(bd["(untagged)"]["energy"]) == 2.0
 
 
+def test_sydney_monday_morning_counts_on_monday_and_in_its_week(auth_client) -> None:
+    """09:00 Monday in Sydney is Sunday 22:00 UTC; the user's zone puts it on Monday."""
+    auth_client.patch("/auth/me", json={"timezone": "Australia/Sydney"})
+    _mk_event(auth_client, "2026-11-09T09:00:00+11:00", "2026-11-09T10:00:00+11:00", energy="3")
+    window = {"start": "2026-11-01T00:00:00+11:00", "end": "2026-12-01T00:00:00+11:00"}
+    for granularity, period in [("day", "2026-11-09"), ("week", "2026-11-09")]:
+        buckets = auth_client.get(
+            "/aggregates", params={**window, "granularity": granularity}
+        ).json()
+        assert [(b["period"], float(b["totals"]["energy"])) for b in buckets] == [(period, 3.0)]
+
+
 def test_bad_window_rejected(auth_client) -> None:
     resp = auth_client.get(
         "/aggregates",
