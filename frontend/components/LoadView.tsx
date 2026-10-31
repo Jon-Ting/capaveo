@@ -139,9 +139,12 @@ export function LoadView() {
   const anyBreaches = breachCount > 0;
   const anyActuals = chartData.some((d) => d.actual !== null);
   const showRolling = rollingWindow > 0 && chartData.some((d) => d.rolling !== null);
-  // Spell out the rolling window in the current granularity's units so a
-  // first-time user reads "last 3 weeks" rather than a bare "rolling (3)".
-  const rollingLabel = `rolling avg (last ${rollingWindow} ${granularity}s)`;
+  // The API averages the last N periods, counting periods without events as zero. The
+  // legend, chart tooltip, screen-reader table, hint and control all describe it in the
+  // current granularity's units ("last 3 weeks"), from these strings.
+  const units = `${granularity}s`;
+  const rollingLabel = `rolling average (last ${rollingWindow} ${units})`;
+  const zeroNote = `${units} without events count as zero`;
 
   const total = chartData.reduce((s, r) => s + r.value, 0);
   // "Heaviest" means the most demanding/draining period, so pick the largest
@@ -191,7 +194,7 @@ export function LoadView() {
             <select
               value={rollingWindow}
               onChange={(e) => setRollingWindow(Number(e.target.value))}
-              title={`Trailing average over the last N ${granularity}s. "3" means the last 3 ${granularity}s.`}
+              title={`Rolling average over the last N ${units}; ${zeroNote}.`}
             >
               {ROLLING_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -242,7 +245,7 @@ export function LoadView() {
 
           {showRolling && (
             <p className="hint">
-              Rolling shows a trailing average over the last {rollingWindow} {granularity}s.
+              The line is the rolling average over the last {rollingWindow} {units}; {zeroNote}.
             </p>
           )}
 

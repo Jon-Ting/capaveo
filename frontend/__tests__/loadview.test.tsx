@@ -261,11 +261,65 @@ describe("LoadView", () => {
     const selects = screen.getAllByRole("combobox");
     // Turn rolling on (3) at the default weekly granularity.
     fireEvent.change(selects[3], { target: { value: "3" } });
-    expect(screen.getByText(/trailing average over the last 3 weeks/i)).toBeInTheDocument();
+    expect(screen.getByText(/rolling average over the last 3 weeks/i)).toBeInTheDocument();
 
     // Switching granularity to month re-labels the same window.
     fireEvent.change(selects[2], { target: { value: "month" } });
-    expect(screen.getByText(/trailing average over the last 3 months/i)).toBeInTheDocument();
+    expect(screen.getByText(/rolling average over the last 3 months/i)).toBeInTheDocument();
+  });
+
+  it("describes the rolling line as the same average in the hint, control and table", () => {
+    // What the API returns: the average of each week and the 2 before it, with weeks
+    // without events counted as zero (here: 0, 0, 6, then 3).
+    mockBuckets = [
+      {
+        period: "2026-02-02",
+        totals: { time: "1.0", energy: "6", money: "0" },
+        occurrence_count: 1,
+        rolling: { time: "0.3", energy: "2", money: "0" },
+        by_tag: null,
+      },
+      {
+        period: "2026-02-09",
+        totals: { time: "0", energy: "0", money: "0" },
+        occurrence_count: 0,
+        rolling: { time: "0.3", energy: "2", money: "0" },
+        by_tag: null,
+      },
+      {
+        period: "2026-02-16",
+        totals: { time: "1.0", energy: "3", money: "0" },
+        occurrence_count: 1,
+        rolling: { time: "0.7", energy: "3", money: "0" },
+        by_tag: null,
+      },
+    ];
+    render(<LoadView />);
+    // Selects, in order: range span, resource, per, rolling, scale.
+    const rolling = screen.getAllByRole("combobox")[3];
+    fireEvent.change(rolling, { target: { value: "3" } });
+
+    expect(
+      screen.getByText(
+        "The line is the rolling average over the last 3 weeks; weeks without events count as zero."
+      )
+    ).toBeInTheDocument();
+    expect(rolling).toHaveAttribute(
+      "title",
+      "Rolling average over the last N weeks; weeks without events count as zero."
+    );
+    // The screen-reader table names the column like the chart's legend and tooltip, and
+    // lists the empty week too.
+    const table = screen.getByRole("table");
+    expect(
+      within(table).getByRole("columnheader", { name: "rolling average (last 3 weeks)" })
+    ).toBeInTheDocument();
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+      ["6.0", "2.0"],
+      ["0.0", "2.0"],
+      ["3.0", "3.0"],
+    ]);
   });
 
   it("navigates the shared range and refetches with the new window", () => {
