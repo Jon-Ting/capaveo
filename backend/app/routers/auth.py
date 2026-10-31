@@ -1,4 +1,4 @@
-"""Authentication routes: register, login, logout, current user."""
+"""Authentication routes: register, login, logout, current user and their settings."""
 
 import logging
 
@@ -11,8 +11,10 @@ from app.auth.security import create_access_token, hash_password, verify_passwor
 from app.config import settings
 from app.db import get_db
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenOut, UserOut
+from app.schemas.auth import LoginRequest, RegisterRequest, TokenOut, UserOut, UserUpdate
 from app.services.rate_limit import auth_rate_limit
+from app.services.timezones import DEFAULT_ZONE
+from app.services.users import set_user_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +45,11 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> User:
     existing = db.scalars(select(User).where(User.email == payload.email)).first()
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
-    user = User(email=payload.email, hashed_password=hash_password(payload.password))
+    user = User(
+        email=payload.email,
+        hashed_password=hash_password(payload.password),
+        timezone=payload.timezone or DEFAULT_ZONE,
+    )
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -72,4 +78,15 @@ def logout(response: Response) -> None:
 @router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(get_current_user)) -> User:
     """Return the currently authenticated user."""
+    return current_user
+
+
+@router.patch("/me", response_model=UserOut)
+def update_me(
+    payload: UserUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Change the current user's settings (their time zone)."""
+    set_user_timezone(db, current_user, payload.timezone)
     return current_user

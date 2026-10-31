@@ -4,11 +4,15 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.schemas.timezone import TimeZoneName
+
 
 class RegisterRequest(BaseModel):
     email: EmailStr
     # bcrypt hashes at most 72 bytes; cap here so we never truncate silently.
     password: str = Field(min_length=8, max_length=72)
+    # The browser's zone, sent by the sign-up form; UTC when omitted.
+    timezone: TimeZoneName | None = None
 
 
 class LoginRequest(BaseModel):
@@ -21,6 +25,13 @@ class UserOut(BaseModel):
 
     id: uuid.UUID
     email: EmailStr
+    timezone: str
+
+
+class UserUpdate(BaseModel):
+    """Settings the user can change on their own account."""
+
+    timezone: TimeZoneName
 
 
 class TokenOut(BaseModel):

@@ -71,6 +71,54 @@ def test_me_returns_current_user_with_bearer(client) -> None:
     assert resp.json()["email"] == "jon@example.com"
 
 
+def test_register_stores_the_browser_zone(client) -> None:
+    resp = client.post(
+        "/auth/register",
+        json={
+            "email": "syd@example.com",
+            "password": "supersecret1",
+            "timezone": "Australia/Sydney",
+        },
+    )
+    assert resp.status_code == 201
+    assert resp.json()["timezone"] == "Australia/Sydney"
+    client.post("/auth/login", json={"email": "syd@example.com", "password": "supersecret1"})
+    assert client.get("/auth/me").json()["timezone"] == "Australia/Sydney"
+
+
+def test_register_without_a_zone_uses_utc(client) -> None:
+    assert _register(client).json()["timezone"] == "UTC"
+
+
+def test_register_rejects_an_unknown_zone(client) -> None:
+    resp = client.post(
+        "/auth/register",
+        json={"email": "x@example.com", "password": "supersecret1", "timezone": "Mars/Base"},
+    )
+    assert resp.status_code == 422
+    assert "Unknown time zone" in resp.text
+
+
+def test_update_me_changes_the_zone(client) -> None:
+    _register(client)
+    client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})
+    resp = client.patch("/auth/me", json={"timezone": "America/Chicago"})
+    assert resp.status_code == 200
+    assert resp.json()["timezone"] == "America/Chicago"
+    assert client.get("/auth/me").json()["timezone"] == "America/Chicago"
+
+
+def test_update_me_rejects_an_unknown_zone(client) -> None:
+    _register(client)
+    client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})
+    assert client.patch("/auth/me", json={"timezone": "Local"}).status_code == 422
+    assert client.get("/auth/me").json()["timezone"] == "UTC"
+
+
+def test_update_me_requires_auth(client) -> None:
+    assert client.patch("/auth/me", json={"timezone": "UTC"}).status_code == 401
+
+
 def test_logout_clears_cookie(client) -> None:
     _register(client)
     client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})
