@@ -12,11 +12,9 @@ export function isoToLocalInput(iso: string): string {
 /**
  * datetime-local value -> ISO UTC string.
  *
- * The local wall-clock the user typed is converted to UTC for storage. Day
- * attribution downstream is by UTC calendar day (see lib/intensity.ts dateKey
- * and backend services/aggregation.py bucket_key), so for users far from UTC a
- * late-night local event can be attributed to the adjacent UTC day. Known
- * limitation, accepted for now.
+ * The wall-clock time the user typed is read in the browser's zone, which the
+ * event form also sends as the event's `tz`. The backend groups days, weeks and
+ * months in the user's zone (services/aggregation.py bucket_key).
  */
 export function localInputToIso(local: string): string {
   return new Date(local).toISOString();

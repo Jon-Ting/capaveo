@@ -11,21 +11,7 @@ export function maxAbs(buckets: AggregateBucket[], resource: ResourceKey): numbe
   return buckets.reduce((m, b) => Math.max(m, Math.abs(amountFor(b, resource))), 0);
 }
 
-/**
- * Return the UTC date key used by day-level aggregate buckets.
- *
- * KNOWN LIMITATION (day attribution is by UTC day): events are stored as UTC
- * ISO timestamps (see lib/datetime.ts localInputToIso, which converts local
- * wall-clock -> UTC) and both this key and the backend aggregation
- * (services/aggregation.py bucket_key) bucket by UTC calendar day. The event's
- * stored `tz` is not consulted for attribution. For users far from UTC, a
- * late-night (or early-morning) local event can therefore land on the adjacent
- * UTC calendar day, so its calendar tint and per-day totals may appear one day
- * off from the user's local day. The tint and aggregates stay consistent with
- * each other (both UTC-day), so this is a display attribution limitation, not a
- * calculation bug. Accepted for now; revisiting would require tz-aware
- * bucketing on both frontend and backend.
- */
+/** The "YYYY-MM-DD" key a calendar cell uses to look up its day aggregate bucket. */
 export function dateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
