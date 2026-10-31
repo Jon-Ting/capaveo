@@ -12,8 +12,11 @@ import {
   useCreateTag,
   useDeleteEvent,
   useEvent,
+  useOccurrenceActuals,
+  useSetOccurrenceActuals,
   useTags,
   useUpdateEvent,
+  type ActualInput,
   type CostInput,
   type EventInput,
 } from "../lib/events";
@@ -36,14 +39,21 @@ interface Props {
 
 export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: Props) {
   const isEdit = !!eventId;
+  // Actuals belong to the occurrence that was clicked (a one-off event has just one).
+  const canLogActuals = isEdit && !!occurrenceStart;
   const dialogRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const { data: existing } = useEvent(eventId);
+  const { data: loggedActuals } = useOccurrenceActuals(
+    canLogActuals ? eventId : null,
+    occurrenceStart
+  );
   const { data: tags } = useTags();
   const createEvent = useCreateEvent();
   const updateEvent = useUpdateEvent();
   const deleteEvent = useDeleteEvent();
   const cancelOccurrence = useCancelOccurrence();
+  const setActuals = useSetOccurrenceActuals();
   const createTag = useCreateTag();
 
   const [title, setTitle] = useState("");
@@ -75,8 +85,6 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
       setEnd(isoToLocalInput(existing.end_at));
       setEnergy(costAmount(existing.costs, "energy"));
       setMoney(costAmount(existing.costs, "money"));
-      setActualEnergy(actualAmount(existing.costs, "energy"));
-      setActualMoney(actualAmount(existing.costs, "money"));
       const rec = parseRrule(existing.rrule);
       if (rec) {
         setRepeats(true);
@@ -96,6 +104,13 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
       setEnd(isoToLocalInput(later.toISOString()));
     }
   }, [isEdit, existing, initialStart]);
+
+  // Seed the actuals from the clicked occurrence; other occurrences keep their own.
+  useEffect(() => {
+    if (!loggedActuals) return;
+    setActualEnergy(actualAmount(loggedActuals.actuals, "energy"));
+    setActualMoney(actualAmount(loggedActuals.actuals, "money"));
+  }, [loggedActuals]);
 
   // Focus management: capture the trigger, autofocus the first field, and
   // restore focus to the trigger when the modal unmounts.
@@ -167,20 +182,8 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
 
   const buildInput = (): EventInput => {
     const costs: CostInput[] = [];
-    if (energy.trim() !== "") {
-      costs.push({
-        resource_key: "energy",
-        estimated_amount: energy,
-        ...(actualEnergy.trim() !== "" ? { actual_amount: actualEnergy } : {}),
-      });
-    }
-    if (money.trim() !== "") {
-      costs.push({
-        resource_key: "money",
-        estimated_amount: money,
-        ...(actualMoney.trim() !== "" ? { actual_amount: actualMoney } : {}),
-      });
-    }
+    if (energy.trim() !== "") costs.push({ resource_key: "energy", estimated_amount: energy });
+    if (money.trim() !== "") costs.push({ resource_key: "money", estimated_amount: money });
     return {
       title,
       start_at: localInputToIso(start),
@@ -194,6 +197,23 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
     };
   };
 
+  // The occurrence's complete actuals; an empty field clears that resource's actual.
+  const buildActuals = (): ActualInput[] => {
+    const actuals: ActualInput[] = [];
+    if (actualEnergy.trim() !== "") {
+      actuals.push({ resource_key: "energy", actual_amount: actualEnergy });
+    }
+    if (actualMoney.trim() !== "") {
+      actuals.push({ resource_key: "money", actual_amount: actualMoney });
+    }
+    return actuals;
+  };
+
+  const savedActuals = loggedActuals?.actuals ?? [];
+  const actualsChanged =
+    actualEnergy !== actualAmount(savedActuals, "energy") ||
+    actualMoney !== actualAmount(savedActuals, "money");
+
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -204,6 +224,11 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
     }
     try {
       if (isEdit && eventId) {
+        // Actuals first, so they land on the occurrence that was clicked. If this save
+        // also moves a one-off event, the backend moves its actuals along with it.
+        if (occurrenceStart && actualsChanged) {
+          await setActuals.mutateAsync({ id: eventId, occurrenceStart, actuals: buildActuals() });
+        }
         await updateEvent.mutateAsync({ id: eventId, input: buildInput() });
       } else {
         await createEvent.mutateAsync(buildInput());
@@ -262,7 +287,18 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
     createEvent.isPending ||
     updateEvent.isPending ||
     deleteEvent.isPending ||
-    cancelOccurrence.isPending;
+    cancelOccurrence.isPending ||
+    setActuals.isPending;
+
+  // The clicked occurrence's date in the browser's locale, e.g. "Mon, 9 Nov 2026".
+  const occurrenceLabel = occurrenceStart
+    ? new Date(occurrenceStart).toLocaleDateString(undefined, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "";
 
   return (
     <div
@@ -426,9 +462,9 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
             )}
           </fieldset>
 
-          {isEdit && (
+          {canLogActuals && (
             <fieldset className="actuals">
-              <legend>Actuals (optional — log what it really cost)</legend>
+              <legend>Actuals for {occurrenceLabel} (optional — log what it really cost)</legend>
               <div className="row">
                 <div>
                   <label htmlFor="actual-energy">Actual energy</label>

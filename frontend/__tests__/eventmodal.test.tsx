@@ -6,6 +6,7 @@ const createMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false
 const updateMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
 const deleteMut = { mutateAsync: vi.fn().mockResolvedValue(undefined), isPending: false };
 const cancelOccMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
+const setActualsMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
 
 const editEvent = {
   id: "e1",
@@ -17,9 +18,26 @@ const editEvent = {
   tz: "UTC",
   rrule: null,
   duration_hours: 2,
-  costs: [{ resource_key: "energy", estimated_amount: "5.00", actual_amount: "8.00" }],
+  costs: [{ resource_key: "energy", estimated_amount: "5.00" }],
   tags: [],
 };
+// The calendar passes the clicked occurrence's start; a one-off event's is its start.
+const EDIT_OCCURRENCE = "2026-01-05T09:00:00Z";
+
+// Actuals logged per occurrence: e1 has energy 8 on its one occurrence, others none.
+// Cached so each render sees the same object, as TanStack Query's data would be.
+const loggedActuals = new Map<string, unknown>();
+function actualsFor(id: string, occurrenceStart: string) {
+  const key = `${id}|${occurrenceStart}`;
+  if (!loggedActuals.has(key)) {
+    loggedActuals.set(key, {
+      event_id: id,
+      occurrence_start: occurrenceStart,
+      actuals: id === "e1" ? [{ resource_key: "energy", actual_amount: "8.00" }] : [],
+    });
+  }
+  return loggedActuals.get(key);
+}
 
 const recurringEvent = {
   ...editEvent,
@@ -36,11 +54,15 @@ let eventForId: (id: string) => typeof editEvent | typeof recurringEvent = () =>
 
 vi.mock("../lib/events", () => ({
   useEvent: (id: string | null) => ({ data: id ? eventForId(id) : undefined }),
+  useOccurrenceActuals: (id: string | null, occurrenceStart?: string) => ({
+    data: id && occurrenceStart ? actualsFor(id, occurrenceStart) : undefined,
+  }),
   useTags: () => ({ data: [{ id: "t1", name: "Family", color: "#888888", kind: "people" }] }),
   useCreateEvent: () => createMut,
   useUpdateEvent: () => updateMut,
   useDeleteEvent: () => deleteMut,
   useCancelOccurrence: () => cancelOccMut,
+  useSetOccurrenceActuals: () => setActualsMut,
   useCreateTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -245,22 +267,60 @@ describe("EventModal busy state", () => {
 });
 
 describe("EventModal (edit mode) actuals", () => {
-  it("shows actuals section seeded from the event and variance", () => {
-    render(<EventModal eventId="e1" onClose={() => {}} />);
-    expect(screen.getByText(/log what it really cost/i)).toBeInTheDocument();
+  const renderEdit = () =>
+    render(<EventModal eventId="e1" occurrenceStart={EDIT_OCCURRENCE} onClose={() => {}} />);
+
+  it("shows the clicked occurrence's actuals and their variance", () => {
+    renderEdit();
+    expect(screen.getByText(/actuals for .*log what it really cost/i)).toBeInTheDocument();
     const actualEnergy = screen.getByLabelText(/actual energy/i) as HTMLInputElement;
     expect(actualEnergy.value).toBe("8.00");
     // Variance: actual 8 vs est 5 => +3.0
     expect(screen.getByText(/\+3\.0/)).toBeInTheDocument();
   });
 
-  it("submits actuals on update", async () => {
-    render(<EventModal eventId="e1" onClose={() => {}} />);
+  it("logs changed actuals on the clicked occurrence before saving the event", async () => {
+    setActualsMut.mutateAsync.mockClear();
+    updateMut.mutateAsync.mockClear();
+    renderEdit();
+    fireEvent.change(screen.getByLabelText(/actual energy/i), { target: { value: "6" } });
+    fireEvent.change(screen.getByLabelText(/actual money/i), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
-    const arg = updateMut.mutateAsync.mock.calls[0][0].input;
-    const energyCost = arg.costs.find((c: { resource_key: string }) => c.resource_key === "energy");
-    expect(energyCost.actual_amount).toBe("8.00");
+
+    expect(setActualsMut.mutateAsync).toHaveBeenCalledWith({
+      id: "e1",
+      occurrenceStart: EDIT_OCCURRENCE,
+      actuals: [
+        { resource_key: "energy", actual_amount: "6" },
+        { resource_key: "money", actual_amount: "20" },
+      ],
+    });
+    expect(setActualsMut.mutateAsync.mock.invocationCallOrder[0]).toBeLessThan(
+      updateMut.mutateAsync.mock.invocationCallOrder[0]
+    );
+    // The event itself carries estimates only.
+    const { costs } = updateMut.mutateAsync.mock.calls[0][0].input;
+    expect(costs).toEqual([{ resource_key: "energy", estimated_amount: "5.00" }]);
+  });
+
+  it("clears an emptied actual and leaves unchanged actuals alone", async () => {
+    setActualsMut.mutateAsync.mockClear();
+    updateMut.mutateAsync.mockClear();
+    renderEdit();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
+    expect(setActualsMut.mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/actual energy/i), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(setActualsMut.mutateAsync).toHaveBeenCalled());
+    expect(setActualsMut.mutateAsync.mock.calls[0][0].actuals).toEqual([]);
+  });
+
+  it("has no actuals section without an occurrence to log them on", () => {
+    render(<EventModal eventId="e1" onClose={() => {}} />);
+    expect(screen.queryByText(/log what it really cost/i)).not.toBeInTheDocument();
   });
 });
 

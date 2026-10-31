@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, uploadFile } from "./api";
-import type { EventModel, Occurrence, Tag } from "./types";
+import type { EventModel, Occurrence, OccurrenceActuals, Tag } from "./types";
 
 export interface ImportSummary {
   imported: number;
@@ -11,10 +11,15 @@ export interface ImportSummary {
   errors: { row: number; reason: string }[];
 }
 
+// An estimate; actuals are logged per occurrence (ActualInput).
 export interface CostInput {
   resource_key: "energy" | "money";
   estimated_amount: string;
-  actual_amount?: string;
+}
+
+export interface ActualInput {
+  resource_key: "energy" | "money";
+  actual_amount: string;
 }
 
 export interface EventInput {
@@ -49,6 +54,18 @@ export function useEvent(id: string | null) {
 
 export function useTags() {
   return useQuery<Tag[]>({ queryKey: ["tags"], queryFn: () => api.get<Tag[]>("/tags") });
+}
+
+// What one occurrence (identified by its start, as /events/occurrences returns it) cost.
+export function useOccurrenceActuals(eventId: string | null, occurrenceStart?: string) {
+  return useQuery<OccurrenceActuals>({
+    queryKey: ["occurrence-actuals", eventId, occurrenceStart],
+    queryFn: () =>
+      api.get<OccurrenceActuals>(
+        `/events/${eventId}/actuals?occurrence_start=${encodeURIComponent(occurrenceStart ?? "")}`
+      ),
+    enabled: !!eventId && !!occurrenceStart,
+  });
 }
 
 // Invalidate everything that depends on event data after a mutation.
@@ -92,6 +109,32 @@ export function useCancelOccurrence() {
         occurrence_start: occurrenceStart,
       }),
     onSuccess: () => invalidateEventData(qc),
+  });
+}
+
+export function useSetOccurrenceActuals() {
+  const qc = useQueryClient();
+  return useMutation({
+    // Replaces that occurrence's actuals: a resource left out is cleared.
+    mutationFn: ({
+      id,
+      occurrenceStart,
+      actuals,
+    }: {
+      id: string;
+      occurrenceStart: string;
+      actuals: ActualInput[];
+    }) =>
+      api.put<OccurrenceActuals>(`/events/${id}/actuals`, {
+        occurrence_start: occurrenceStart,
+        actuals,
+      }),
+    onSuccess: () => {
+      invalidateEventData(qc);
+      qc.invalidateQueries({ queryKey: ["occurrence-actuals"] });
+      // Calibration is built from logged actuals.
+      qc.invalidateQueries({ queryKey: ["calibration"] });
+    },
   });
 }
 

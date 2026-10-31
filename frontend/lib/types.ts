@@ -16,9 +16,14 @@ export interface Tag {
   kind: string | null;
 }
 
-export interface Cost {
+// An event's estimate for one resource, shared by all its occurrences.
+export interface Estimate {
   resource_key: ResourceKey;
   estimated_amount: string;
+}
+
+// One occurrence's estimate plus the actual logged for that occurrence (null if none).
+export interface Cost extends Estimate {
   actual_amount: string | null;
 }
 
@@ -32,8 +37,15 @@ export interface EventModel {
   tz: string;
   rrule: string | null;
   duration_hours: number;
-  costs: Cost[];
+  costs: Estimate[];
   tags: Tag[];
+}
+
+// What one occurrence of an event really cost (GET/PUT /events/{id}/actuals).
+export interface OccurrenceActuals {
+  event_id: string;
+  occurrence_start: string;
+  actuals: { resource_key: "energy" | "money"; actual_amount: string }[];
 }
 
 export interface Occurrence {
