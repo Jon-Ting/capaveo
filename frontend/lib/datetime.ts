@@ -20,6 +20,12 @@ export function localInputToIso(local: string): string {
   return new Date(local).toISOString();
 }
 
+/** Local calendar date of `date` as "YYYY-MM-DD" (also an <input type="date"> value). */
+export function localDateKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /** Find the estimated amount for a resource in a cost list, or "" if absent. */
 export function costAmount(
   costs: { resource_key: string; estimated_amount: string }[],

@@ -10,6 +10,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 
 import { RESOURCE_LABELS, useAggregates } from "../lib/aggregates";
 import { useDateRange } from "../lib/dateRange";
+import { localDateKey } from "../lib/datetime";
 import { useOccurrences } from "../lib/events";
 import {
   amountFor,
@@ -35,12 +36,6 @@ function defaultWindow() {
   return windowAround(new Date());
 }
 
-/** Local date -> value for an <input type="date"> (yyyy-mm-dd). */
-function dateInputValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 interface ModalState {
   eventId: string | null;
   initialStart?: string;
@@ -53,7 +48,7 @@ export function CalendarView() {
   const { setWindow: setSharedWindow } = useDateRange();
   const [win, setWin] = useState(defaultWindow);
   // The date the picker is set to; also the date the calendar jumps to.
-  const [pickedDate, setPickedDate] = useState(() => dateInputValue(new Date()));
+  const [pickedDate, setPickedDate] = useState(() => localDateKey(new Date()));
   // The "Color by" select is the single control governing calendar coloring.
   const [activeResource, setActiveResource] = useState<ResourceKey>("energy");
 
@@ -203,7 +198,7 @@ export function CalendarView() {
           datesSet={(arg) => {
             // Keep the picker in sync and extend the fetch window when the user
             // navigates (prev/next/today/view switch) past the loaded range.
-            setPickedDate(dateInputValue(arg.start));
+            setPickedDate(localDateKey(arg.start));
             // Move the shared range to follow the calendar so the analytics panels
             // report on the period the user is looking at.
             setSharedWindow(arg.start.toISOString(), arg.end.toISOString());
