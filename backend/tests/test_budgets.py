@@ -241,6 +241,8 @@ def test_weekly_budget_uses_the_users_local_week(auth_client) -> None:
             "include_breaches": "true",
         },
     )
-    buckets = resp.json()
-    assert [(b["period"], float(b["totals"]["energy"])) for b in buckets] == [("2026-11-09", 6.0)]
-    assert float(buckets[0]["breaches"][0]["actual"]) == 6.0
+    loaded = [b for b in resp.json() if b["occurrence_count"]]
+    assert [(b["period"], float(b["totals"]["energy"])) for b in loaded] == [("2026-11-09", 6.0)]
+    assert float(loaded[0]["breaches"][0]["actual"]) == 6.0
+    # The empty weeks around it come back too, and an empty week is never over budget.
+    assert all(b["breaches"] is None for b in resp.json() if not b["occurrence_count"])

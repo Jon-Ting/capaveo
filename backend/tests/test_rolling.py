@@ -89,8 +89,8 @@ def test_api_rolling_window_adds_running_totals(auth_client) -> None:
         "/aggregates", params={**WINDOW, "granularity": "day", "rolling_window": 7}
     )
     assert resp.status_code == 200
-    buckets = resp.json()
-    assert [float(b["rolling"]["energy"]) for b in buckets] == [1.0, 3.0]
+    rolling = {b["period"]: float(b["rolling"]["energy"]) for b in resp.json()}
+    assert (rolling["2026-01-05"], rolling["2026-01-06"]) == (1.0, 3.0)
 
 
 def test_api_rolling_absent_when_not_requested(auth_client) -> None:

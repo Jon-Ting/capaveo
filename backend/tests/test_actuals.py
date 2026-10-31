@@ -56,6 +56,7 @@ def _logged(resp: Any) -> dict[str, Decimal]:
 
 
 def _weeks(client: Any) -> dict[str, dict[str, Any]]:
+    """The weeks of March and April that have an occurrence (empty weeks come back as zeros)."""
     buckets = client.get(
         "/aggregates",
         params={
@@ -64,7 +65,7 @@ def _weeks(client: Any) -> dict[str, dict[str, Any]]:
             "granularity": "week",
         },
     ).json()
-    return {b["period"]: b for b in buckets}
+    return {b["period"]: b for b in buckets if b["occurrence_count"]}
 
 
 def _stored(db: Any) -> int:

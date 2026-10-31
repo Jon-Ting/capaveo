@@ -44,6 +44,8 @@ class AggregateBucket(BaseModel):
     totals: ResourceTotals
     actual: ActualTotals | None = None
     variance: ResourceVariance | None = None
+    # Occurrences starting in this period; 0 for a period with no events.
+    occurrence_count: int = 0
     # Trailing-window running totals (sum over the last N buckets, this one included).
     # None unless a rolling window was requested.
     rolling: ResourceTotals | None = None

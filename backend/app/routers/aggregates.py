@@ -16,7 +16,7 @@ from app.repositories.resource_types import resource_key_map
 from app.schemas.aggregate import AggregateBucket
 from app.schemas.forecast import ForecastSummary
 from app.schemas.people_load import PeopleLoadReport
-from app.services.aggregation import aggregate, apply_rolling
+from app.services.aggregation import PeriodRangeError, build_aggregates
 from app.services.budgets import evaluate_breaches
 from app.services.events import expand_event_occurrences
 from app.services.forecast_summary import build_forecast_summary
@@ -38,20 +38,28 @@ def get_aggregates(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[AggregateBucket]:
-    """Sum time/energy/money per period of the user's zone; optionally break down by tag,
-    add rolling totals, or flag budget breaches."""
+    """Sum time/energy/money for every period of the user's zone in [start, end), empty ones
+    as zeros; optionally break down by tag, add rolling totals, or flag budget breaches."""
     if end < start:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="end must be after start"
         )
-    events = list_events(db, user.id)
-    occurrences = expand_event_occurrences(db, events, start, end)
     # Tag-scoped budgets need the per-tag breakdown to evaluate against.
     budgets = list_budgets(db, user.id) if include_breaches else []
     need_tags = group_by == "tag" or any(b.tag_id is not None for b in budgets)
-    buckets = aggregate(occurrences, granularity, group_by_tag=need_tags, tz=user.timezone)
-    if rolling_window is not None:
-        buckets = apply_rolling(buckets, rolling_window)
+    try:
+        buckets = build_aggregates(
+            db,
+            user.id,
+            start,
+            end,
+            granularity,
+            tz=user.timezone,
+            group_by_tag=need_tags,
+            rolling_window=rolling_window,
+        )
+    except PeriodRangeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if include_breaches and budgets:
         _attach_breaches(buckets, budgets, granularity, resource_key_map(db))
     # Suppress the by_tag breakdown if it was only computed for breach evaluation.

@@ -1,9 +1,13 @@
 """Aggregate event occurrences into per-period resource totals."""
 
+import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
+from sqlalchemy.orm import Session
+
+from app.repositories.events import list_events
 from app.schemas.aggregate import (
     ActualTotals,
     AggregateBucket,
@@ -12,6 +16,7 @@ from app.schemas.aggregate import (
     TagBreakdown,
 )
 from app.schemas.event import OccurrenceOut
+from app.services.events import expand_event_occurrences
 from app.services.recurrence import as_utc
 from app.services.timezones import DEFAULT_ZONE, zone_info
 
@@ -20,6 +25,14 @@ VALID_GRANULARITIES = ("day", "week", "month", "year")
 
 # User-entered resources that carry an estimated/actual pair (time is derived).
 ACTUAL_RESOURCE_KEYS = ("energy", "money")
+
+# The most periods one request may cover, so a long window can't build a huge response.
+# That is about 2¾ years of days; the UI asks for at most about 14 months.
+MAX_PERIODS = 1000
+
+
+class PeriodRangeError(Exception):
+    """Raised for a window that covers too many periods or dates outside the supported range."""
 
 
 def bucket_key(dt: datetime, granularity: Granularity, tz: str = DEFAULT_ZONE) -> str:
@@ -77,6 +90,34 @@ def shift_period(
     return local_midnight(day, tz)
 
 
+def window_period_starts(
+    start: datetime, end: datetime, granularity: Granularity, tz: str
+) -> list[datetime]:
+    """Return the UTC starts of the local periods that overlap the window [start, end).
+
+    Raises PeriodRangeError past MAX_PERIODS or the dates Python can represent.
+    """
+    if granularity not in VALID_GRANULARITIES:
+        raise ValueError(f"Unknown granularity: {granularity}")
+    start, end = as_utc(start), as_utc(end)
+    starts: list[datetime] = []
+    if start >= end:
+        return starts
+    try:
+        current = period_start(start, granularity, tz)
+        while current < end:
+            if len(starts) == MAX_PERIODS:
+                raise PeriodRangeError(
+                    f"The window covers more than {MAX_PERIODS} periods; "
+                    "choose a shorter window or a longer period"
+                )
+            starts.append(current)
+            current = shift_period(current, granularity, 1, tz)
+    except (OverflowError, ValueError) as exc:
+        raise PeriodRangeError("The window is outside the supported dates") from exc
+    return starts
+
+
 def _empty_totals() -> dict[str, Decimal]:
     return {"time": Decimal("0"), "energy": Decimal("0"), "money": Decimal("0")}
 
@@ -90,11 +131,13 @@ class _Accumulator:
     """Running estimated totals plus presence-aware actual totals for one bucket."""
 
     def __init__(self) -> None:
+        self.count = 0
         self.totals = _empty_totals()
         self.actuals = _empty_actuals()
         self.variances = _empty_actuals()
 
     def add(self, occ: OccurrenceOut) -> None:
+        self.count += 1
         self.totals["time"] += Decimal(str(occ.duration_hours))
         for cost in occ.costs:
             key = cost.resource_key
@@ -123,6 +166,7 @@ def aggregate(
     granularity: Granularity,
     group_by_tag: bool = False,
     tz: str = DEFAULT_ZONE,
+    periods: list[str] | None = None,
 ) -> list[AggregateBucket]:
     """Group occurrences into period buckets with per-resource estimated/actual totals.
 
@@ -132,6 +176,10 @@ def aggregate(
     When group_by_tag is set, each bucket also carries a per-tag breakdown; an occurrence
     with multiple tags contributes to each of its tags, and an untagged occurrence is
     grouped under '(untagged)'.
+
+    By default only periods with occurrences are returned, sorted. With `periods` (keys
+    in order), exactly those are returned, zero where nothing happened; occurrences in
+    other periods are left out.
     """
     if granularity not in VALID_GRANULARITIES:
         raise ValueError(f"Unknown granularity: {granularity}")
@@ -148,8 +196,8 @@ def aggregate(
                 tag_buckets[key][label].add(occ)
 
     result: list[AggregateBucket] = []
-    for key in sorted(buckets):
-        acc = buckets[key]
+    for key in sorted(buckets) if periods is None else periods:
+        acc = buckets[key]  # an empty accumulator for a period without occurrences
         breakdown = None
         if group_by_tag:
             breakdown = [
@@ -167,6 +215,7 @@ def aggregate(
                 totals=acc.resource_totals(),
                 actual=acc.actual_totals(),
                 variance=acc.variance(),
+                occurrence_count=acc.count,
                 by_tag=breakdown,
             )
         )
@@ -190,4 +239,41 @@ def apply_rolling(buckets: list[AggregateBucket], window: int) -> list[Aggregate
             rolled["energy"] += b.totals.energy
             rolled["money"] += b.totals.money
         bucket.rolling = ResourceTotals(**rolled)
+    return buckets
+
+
+def build_aggregates(
+    db: Session,
+    user_id: uuid.UUID,
+    start: datetime,
+    end: datetime,
+    granularity: Granularity,
+    *,
+    tz: str,
+    group_by_tag: bool = False,
+    rolling_window: int | None = None,
+) -> list[AggregateBucket]:
+    """Total the user's load for every local period that overlaps the window [start, end).
+
+    Periods without events come back as zeros, so the periods are consecutive. A period
+    cut by `start` or `end` counts only the part inside the window. Raises
+    PeriodRangeError for a window that is too long or out of range.
+    """
+    start, end = as_utc(start), as_utc(end)
+    starts = window_period_starts(start, end, granularity, tz)
+    if not starts:
+        return []
+    occurrences = expand_event_occurrences(db, list_events(db, user_id), start, end)
+    # Expansion includes `end`; the window doesn't, so an event exactly at `end` belongs
+    # to the next window and not to an extra period after this one.
+    in_window = [occ for occ in occurrences if occ.start_at < end]
+    buckets = aggregate(
+        in_window,
+        granularity,
+        group_by_tag=group_by_tag,
+        tz=tz,
+        periods=[bucket_key(s, granularity, tz) for s in starts],
+    )
+    if rolling_window is not None:
+        apply_rolling(buckets, rolling_window)
     return buckets

@@ -128,6 +128,16 @@ def test_aggregate_groups_by_local_week() -> None:
     assert [(b.period, b.totals.energy) for b in result] == [("2026-11-09", Decimal("5"))]
 
 
+def test_aggregate_with_periods_returns_exactly_those_periods() -> None:
+    """Asked-for periods come back in order, empty ones as zeros; others are left out."""
+    occ = [_occ(_dt(2026, 1, 6), 1.0, energy=2), _occ(_dt(2026, 1, 20), 1.0, energy=5)]
+    result = aggregate(occ, "week", periods=["2026-01-05", "2026-01-12"])
+    assert [(b.period, b.totals.energy, b.occurrence_count) for b in result] == [
+        ("2026-01-05", Decimal("2"), 1),
+        ("2026-01-12", Decimal("0"), 0),
+    ]
+
+
 def test_bad_granularity_raises() -> None:
     with pytest.raises(ValueError):
         aggregate([], "fortnight")
