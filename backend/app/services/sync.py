@@ -33,6 +33,7 @@ from app.repositories.calendar import (
 )
 from app.repositories.events import list_events
 from app.services.crypto import TokenCryptoError
+from app.services.occurrence_actuals import move_single_event_actuals
 from app.services.providers.base import (
     CalendarProvider,
     ExternalEvent,
@@ -110,6 +111,9 @@ def _validate_external(ext: ExternalEvent) -> None:
 
 def _apply_external_fields(event: Event, ext: ExternalEvent) -> None:
     """Copy validated external fields onto a local event (clamped to column sizes)."""
+    if event.rrule is None and ext.rrule is None and event.actuals:
+        # A one-off event's actuals stay on its only occurrence when the provider moves it.
+        move_single_event_actuals(event, ext.start_at)
     event.title = (ext.title or "(no title)")[:_TITLE_MAX]
     event.description = ext.description
     event.start_at = as_utc(ext.start_at)

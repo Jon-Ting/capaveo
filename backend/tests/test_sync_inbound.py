@@ -1,7 +1,9 @@
 """Inbound sync tests (_pull). Fake provider, no network."""
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from cryptography.fernet import Fernet
@@ -9,8 +11,11 @@ from sqlalchemy import select
 
 from app.models.calendar_connection import CalendarConnection
 from app.models.event import Event
+from app.models.occurrence_actual import OccurrenceActual
 from app.models.synced_event import SyncedEvent
 from app.models.user import User
+from app.schemas.occurrence_actual import OccurrenceActualsIn
+from app.services.occurrence_actuals import set_occurrence_actuals
 from app.services.providers.base import ChangeSet, ExternalEvent
 from app.services.sync import DirectionResult, _pull
 
@@ -142,6 +147,41 @@ def test_existing_mapping_updates_local_event(db) -> None:
     events = _events(db, conn.user_id)
     assert len(events) == 1  # updated in place, not duplicated
     assert events[0].title == "New"
+
+
+def test_moved_one_off_event_keeps_its_actuals(db) -> None:
+    """A one-off event's actual is keyed by its start, so it follows a provider-side move."""
+    conn = _connection(db)
+    _pull(
+        db,
+        _FakeProvider([ChangeSet(events=[_ext("g-1")], next_sync_token="t1")]),
+        conn,
+        DirectionResult(),
+    )
+    event = _events(db, conn.user_id)[0]
+    set_occurrence_actuals(
+        db,
+        event,
+        OccurrenceActualsIn(
+            occurrence_start=START, actuals=[{"resource_key": "money", "actual_amount": "12"}]
+        ),
+    )
+    moved = replace(
+        _ext("g-1", updated=datetime(2026, 9, 25, tzinfo=UTC)),
+        start_at=START + timedelta(days=2),
+        end_at=END + timedelta(days=2),
+    )
+
+    _pull(
+        db,
+        _FakeProvider([ChangeSet(events=[moved], next_sync_token="t2")]),
+        conn,
+        DirectionResult(),
+    )
+
+    [actual] = db.scalars(select(OccurrenceActual)).all()
+    assert actual.occurrence_start == START + timedelta(days=2)
+    assert actual.actual_amount == Decimal("12")
 
 
 # --- validation / skip -----------------------------------------------------
