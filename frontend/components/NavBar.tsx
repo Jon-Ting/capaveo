@@ -7,6 +7,7 @@ import { useState } from "react";
 import { downloadFile } from "../lib/api";
 import { useLogout, useSession } from "../lib/auth";
 import { EventModal } from "./EventModal";
+import { TimeZoneControl } from "./TimeZoneControl";
 
 export function NavBar() {
   const { data: user } = useSession();
@@ -44,6 +45,7 @@ export function NavBar() {
       </Link>
       <div style={{ display: "flex", gap: "1rem", alignItems: "center", flexWrap: "wrap" }}>
         {user && <span style={{ color: "var(--muted)", fontSize: "0.85rem" }}>{user.email}</span>}
+        <TimeZoneControl />
         <button onClick={() => setNewEventOpen(true)}>New event</button>
         <button
           className="secondary"

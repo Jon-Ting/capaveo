@@ -39,6 +39,19 @@ export function useRegister() {
   });
 }
 
+export function useUpdateTimeZone() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (timezone: string) => api.patch<User>("/auth/me", { timezone }),
+    onSuccess: (user) => {
+      qc.setQueryData(["session"], user);
+      // Days, weeks, budgets and the forecast follow the zone, and the first change can
+      // re-anchor older events, so refetch everything else in the background.
+      qc.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "session" });
+    },
+  });
+}
+
 export function useLogout() {
   const qc = useQueryClient();
   return useMutation({

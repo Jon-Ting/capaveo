@@ -13,6 +13,11 @@ vi.mock("../lib/auth", () => ({
   useLogout: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+// The zone picker has its own tests (timezonecontrol.test.tsx).
+vi.mock("../components/TimeZoneControl", () => ({
+  TimeZoneControl: () => <div data-testid="tz-control" />,
+}));
+
 // Isolate NavBar from the modal's data hooks; assert it mounts on demand.
 vi.mock("../components/EventModal", () => ({
   EventModal: ({ onClose }: { onClose: () => void }) => (
@@ -25,9 +30,10 @@ vi.mock("../components/EventModal", () => ({
 import { NavBar } from "../components/NavBar";
 
 describe("NavBar", () => {
-  it("shows the user email and an export button", () => {
+  it("shows the user email, the time zone picker and an export button", () => {
     render(<NavBar />);
     expect(screen.getByText("jon@example.com")).toBeInTheDocument();
+    expect(screen.getByTestId("tz-control")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /export csv/i })).toBeInTheDocument();
   });
 
