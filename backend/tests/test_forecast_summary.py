@@ -215,6 +215,87 @@ def test_no_history_marks_non_budget_assessments_unavailable(auth_client: TestCl
     assert _assessment(first, "energy")["status"] == "unavailable"
 
 
+@pytest.mark.parametrize(
+    ("tz", "now", "granularity", "start", "periods", "end"),
+    [
+        # Next local Monday is 28 Sep (AEST); the week after starts on AEDT, an hour earlier
+        # in UTC, so the DST week is 167 h long.
+        (
+            "Australia/Sydney",
+            datetime(2026, 9, 23, 10, 30, tzinfo=UTC),
+            "week",
+            datetime(2026, 9, 27, 14, tzinfo=UTC),
+            ["2026-09-28", "2026-10-05"],
+            datetime(2026, 10, 11, 13, tzinfo=UTC),
+        ),
+        (
+            "Australia/Sydney",
+            datetime(2026, 9, 23, 10, 30, tzinfo=UTC),
+            "month",
+            datetime(2026, 9, 30, 14, tzinfo=UTC),
+            ["2026-10", "2026-11"],
+            datetime(2026, 11, 30, 13, tzinfo=UTC),
+        ),
+        # Chicago's DST ends on Sun 1 Nov, so that local day is 25 h long.
+        (
+            "America/Chicago",
+            datetime(2026, 10, 31, 12, tzinfo=UTC),
+            "day",
+            datetime(2026, 11, 1, 5, tzinfo=UTC),
+            ["2026-11-01", "2026-11-02"],
+            datetime(2026, 11, 3, 6, tzinfo=UTC),
+        ),
+    ],
+)
+def test_forecast_periods_follow_local_boundaries(
+    auth_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tz: str,
+    now: datetime,
+    granularity: str,
+    start: datetime,
+    periods: list[str],
+    end: datetime,
+) -> None:
+    """Periods start at local midnight, Monday 00:00 or the 1st, whatever DST does."""
+    import app.services.forecast_summary as forecast_service
+
+    monkeypatch.setattr(forecast_service, "_utc_now", lambda: now)
+    auth_client.patch("/auth/me", json={"timezone": tz})
+    body = auth_client.get(
+        "/aggregates/forecast", params={"granularity": granularity, "periods": 2}
+    ).json()
+    assert datetime.fromisoformat(body["start"]) == start
+    assert [period["period"] for period in body["periods"]] == periods
+    assert datetime.fromisoformat(body["end"]) == end
+
+
+def test_forecast_budget_uses_the_local_week(
+    auth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mon 08:00 and Sun 20:00 in Sydney land in one forecast week and breach together."""
+    import app.services.forecast_summary as forecast_service
+
+    monkeypatch.setattr(
+        forecast_service, "_utc_now", lambda: datetime(2026, 9, 23, 10, 30, tzinfo=UTC)
+    )
+    auth_client.patch("/auth/me", json={"timezone": "Australia/Sydney"})
+    auth_client.post(
+        "/budgets", json={"resource_key": "energy", "granularity": "week", "limit_amount": "5"}
+    )
+    # In UTC these are Sun 27 Sep 22:00 and Sun 4 Oct 09:00: two different weeks.
+    _mk_event(auth_client, "2026-09-28T08:00:00+10:00", "2026-09-28T09:00:00+10:00", energy="3")
+    _mk_event(auth_client, "2026-10-04T20:00:00+11:00", "2026-10-04T21:00:00+11:00", energy="3")
+
+    first = auth_client.get(
+        "/aggregates/forecast", params={"granularity": "week", "periods": 1}
+    ).json()["periods"][0]
+    assert first["period"] == "2026-09-28"
+    assert float(first["totals"]["energy"]) == 6.0
+    assert _assessment(first, "energy")["status"] == "over"
+    assert [breach["period"] for breach in first["breaches"]] == ["2026-09-28"]
+
+
 def test_forecast_validates_query_bounds(auth_client: TestClient) -> None:
     """The client cannot request unbounded recurrence expansion or unsupported buckets."""
     assert auth_client.get("/aggregates/forecast", params={"periods": 0}).status_code == 422

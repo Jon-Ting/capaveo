@@ -3,7 +3,7 @@
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
@@ -26,6 +26,7 @@ from app.services.aggregation import aggregate, bucket_key
 from app.services.budgets import evaluate_breaches
 from app.services.events import expand_event_occurrences
 from app.services.recurrence import as_utc
+from app.services.timezones import zone_info
 
 _RESOURCE_KEYS: tuple[ForecastResourceKey, ...] = ("time", "energy", "money")
 _NEAR_BUDGET_RATIO = Decimal("0.8")
@@ -43,15 +44,17 @@ def build_forecast_summary(
     user_id: uuid.UUID,
     granularity: ForecastGranularity,
     periods: int,
+    *,
+    tz: str,
     now: datetime | None = None,
 ) -> ForecastSummary:
-    """Project the next full periods and compare them with budgets or recent history."""
+    """Project the next full local periods in zone `tz` against budgets or recent history."""
     as_of = as_utc(now or _utc_now())
-    forecast_start = _next_period_start(as_of, granularity)
-    forecast_starts = _period_starts(forecast_start, granularity, periods + 1)
+    forecast_start = _next_period_start(as_of, granularity, tz)
+    forecast_starts = _period_starts(forecast_start, granularity, periods + 1, tz)
     forecast_end = forecast_starts[-1]
-    history_start = _shift_period(forecast_start, granularity, -periods)
-    history_starts = _period_starts(history_start, granularity, periods)
+    history_start = _shift_period(forecast_start, granularity, -periods, tz)
+    history_starts = _period_starts(history_start, granularity, periods, tz)
 
     events = list_events(db, user_id)
     occurrences = expand_event_occurrences(db, events, history_start, forecast_end)
@@ -73,15 +76,17 @@ def build_forecast_summary(
     applicable_budgets = [budget for budget in budgets if budget.granularity == granularity]
     need_tags = any(budget.tag_id is not None for budget in applicable_budgets)
     historic_buckets = _densify(
-        aggregate(historic_occurrences, granularity),
+        aggregate(historic_occurrences, granularity, tz=tz),
         history_starts,
         granularity,
+        tz,
         include_tags=False,
     )
     future_buckets = _densify(
-        aggregate(future_occurrences, granularity, group_by_tag=need_tags),
+        aggregate(future_occurrences, granularity, group_by_tag=need_tags, tz=tz),
         forecast_starts[:-1],
         granularity,
+        tz,
         include_tags=need_tags,
     )
     baseline = _baseline(historic_buckets)
@@ -108,41 +113,55 @@ def build_forecast_summary(
     )
 
 
-def _next_period_start(now: datetime, granularity: ForecastGranularity) -> datetime:
-    """Return the next full UTC boundary, retaining it only when `now` is exactly on it."""
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+def _local_midnight(day: date, tz: str) -> datetime:
+    """Return the UTC instant at which `day` starts in zone `tz`."""
+    # fold=0: if midnight falls in a DST gap, this is the first instant of the day.
+    return datetime.combine(day, time(), tzinfo=zone_info(tz)).astimezone(UTC)
+
+
+def _next_period_start(now: datetime, granularity: ForecastGranularity, tz: str) -> datetime:
+    """Return the next full local period's start, keeping `now` when it is exactly on one."""
+    today = now.astimezone(zone_info(tz)).date()
     if granularity == "day":
-        return day_start if now == day_start else day_start + timedelta(days=1)
-    if granularity == "week":
-        week_start = day_start - timedelta(days=day_start.weekday())
-        return week_start if now == week_start else week_start + timedelta(weeks=1)
-    month_start = day_start.replace(day=1)
-    return month_start if now == month_start else _shift_period(month_start, "month", 1)
+        first_day = today
+    elif granularity == "week":
+        first_day = today - timedelta(days=today.weekday())
+    else:
+        first_day = today.replace(day=1)
+    start = _local_midnight(first_day, tz)
+    return start if now == start else _shift_period(start, granularity, 1, tz)
 
 
-def _period_starts(start: datetime, granularity: ForecastGranularity, count: int) -> list[datetime]:
-    """Build `count` consecutive UTC period starts from an already-aligned boundary."""
+def _period_starts(
+    start: datetime, granularity: ForecastGranularity, count: int, tz: str
+) -> list[datetime]:
+    """Build `count` consecutive local period starts (as UTC) from an aligned boundary."""
     starts = [start]
     for _ in range(1, count):
-        starts.append(_shift_period(starts[-1], granularity, 1))
+        starts.append(_shift_period(starts[-1], granularity, 1, tz))
     return starts
 
 
-def _shift_period(start: datetime, granularity: ForecastGranularity, steps: int) -> datetime:
-    """Shift an aligned UTC boundary by whole forecast periods."""
+def _shift_period(
+    start: datetime, granularity: ForecastGranularity, steps: int, tz: str
+) -> datetime:
+    """Shift an aligned local boundary by whole periods, by calendar date so DST can't skew it."""
+    day = start.astimezone(zone_info(tz)).date()
     if granularity == "day":
-        return start + timedelta(days=steps)
-    if granularity == "week":
-        return start + timedelta(weeks=steps)
-    month_index = start.year * 12 + start.month - 1 + steps
-    year, month_index = divmod(month_index, 12)
-    return datetime(year, month_index + 1, 1, tzinfo=UTC)
+        day += timedelta(days=steps)
+    elif granularity == "week":
+        day += timedelta(weeks=steps)
+    else:
+        year, month_index = divmod(day.year * 12 + day.month - 1 + steps, 12)
+        day = date(year, month_index + 1, 1)
+    return _local_midnight(day, tz)
 
 
 def _densify(
     buckets: list[AggregateBucket],
     starts: list[datetime],
     granularity: ForecastGranularity,
+    tz: str,
     *,
     include_tags: bool,
 ) -> list[AggregateBucket]:
@@ -150,7 +169,7 @@ def _densify(
     by_period = {bucket.period: bucket for bucket in buckets}
     result: list[AggregateBucket] = []
     for start in starts:
-        period = bucket_key(start, granularity)
+        period = bucket_key(start, granularity, tz)
         result.append(
             by_period.get(
                 period,
