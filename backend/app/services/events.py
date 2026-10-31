@@ -21,6 +21,7 @@ from app.services.recurrence import (
     as_utc,
     expand_occurrences,
     parse_exdates,
+    reanchor_exdates,
     serialize_exdates,
     validate_rrule,
 )
@@ -73,8 +74,10 @@ def _apply_costs(db: Session, event: Event, costs) -> None:
         )
 
 
-def create_event(db: Session, user_id: uuid.UUID, payload: EventCreate) -> Event:
-    """Create an event with its costs and tags."""
+def create_event(
+    db: Session, user_id: uuid.UUID, payload: EventCreate, *, default_tz: str
+) -> Event:
+    """Create an event with its costs and tags; without a tz it takes `default_tz`."""
     event = Event(
         user_id=user_id,
         title=payload.title,
@@ -82,7 +85,7 @@ def create_event(db: Session, user_id: uuid.UUID, payload: EventCreate) -> Event
         start_at=payload.start_at,
         end_at=payload.end_at,
         all_day=payload.all_day,
-        tz=payload.tz,
+        tz=payload.tz or default_tz,
         rrule=_validated_rrule(payload.rrule, payload.start_at),
     )
     _apply_costs(db, event, payload.costs)
@@ -94,17 +97,23 @@ def create_event(db: Session, user_id: uuid.UUID, payload: EventCreate) -> Event
 
 
 def update_event(db: Session, event: Event, payload: EventUpdate) -> Event:
-    """Replace mutable fields, costs, and tags on an existing event."""
+    """Replace mutable fields, costs, and tags on an existing event (an omitted tz is kept)."""
     new_rrule = _validated_rrule(payload.rrule, payload.start_at)
+    new_tz = payload.tz or event.tz
     # Cancelled-occurrence dates only make sense against the original rule/start.
     if new_rrule != event.rrule or payload.start_at != event.start_at:
         event.exdates = None
+    elif new_rrule is not None and new_tz != event.tz:
+        # Same series in another zone: its occurrences move, so its cancelled dates move too.
+        event.exdates = reanchor_exdates(
+            dtstart=event.start_at, rrule=new_rrule, exdates=event.exdates, tz=new_tz
+        )
     event.title = payload.title
     event.description = payload.description
     event.start_at = payload.start_at
     event.end_at = payload.end_at
     event.all_day = payload.all_day
-    event.tz = payload.tz
+    event.tz = new_tz
     event.rrule = new_rrule
     _apply_costs(db, event, payload.costs)
     event.tags = _resolve_tags(db, event.user_id, payload.tag_ids)

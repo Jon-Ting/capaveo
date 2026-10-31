@@ -60,7 +60,7 @@ def create(
 ) -> EventOut:
     """Create an event with costs and tags."""
     try:
-        event = create_event(db, user.id, payload)
+        event = create_event(db, user.id, payload, default_tz=user.timezone)
     except ValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return serialize_event(db, event)
@@ -92,7 +92,7 @@ def import_csv(
             status_code=status.HTTP_400_BAD_REQUEST, detail="File must be UTF-8 text"
         ) from exc
     try:
-        summary = import_events_from_csv(db, user.id, text)
+        summary = import_events_from_csv(db, user.id, text, default_tz=user.timezone)
     except CsvImportError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return ImportSummaryOut(

@@ -148,3 +148,32 @@ def test_occurrences_keep_local_time_across_dst(auth_client) -> None:
         "Mon 05 Oct 09:00",
         "Mon 12 Oct 09:00",
     ]
+
+
+def test_changing_the_zone_keeps_cancelled_dates(auth_client) -> None:
+    """Moving a series to another zone moves its cancelled dates with its occurrences."""
+    series = {
+        **WEEKLY_EVENT,
+        "start_at": "2026-09-27T23:00:00+00:00",  # Mon 28 Sep 09:00 in Sydney (AEST)
+        "end_at": "2026-09-27T23:30:00+00:00",
+        "rrule": "FREQ=WEEKLY;COUNT=4",
+    }
+    eid = auth_client.post("/events", json=series).json()["id"]  # the user's zone: UTC
+    # Anchored in UTC, the 12 Oct occurrence is at 23:00 UTC (10:00 AEDT).
+    auth_client.post(
+        f"/events/{eid}/cancel-occurrence",
+        json={"occurrence_start": "2026-10-11T23:00:00+00:00"},
+    )
+    assert auth_client.put(f"/events/{eid}", json={**series, "tz": "Australia/Sydney"}).is_success
+
+    resp = auth_client.get(
+        "/events/occurrences",
+        params={"start": "2026-09-27T00:00:00+00:00", "end": "2026-10-31T00:00:00+00:00"},
+    )
+    sydney = ZoneInfo("Australia/Sydney")
+    local = [datetime.fromisoformat(o["start_at"]).astimezone(sydney) for o in resp.json()]
+    assert [d.strftime("%d %b %H:%M") for d in local] == [
+        "28 Sep 09:00",
+        "05 Oct 09:00",
+        "19 Oct 09:00",
+    ]

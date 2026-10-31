@@ -6,6 +6,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.timezone import TimeZoneName
+
 # Resource keys that the user supplies directly (Time is derived from duration).
 INPUT_RESOURCE_KEYS = ("energy", "money")
 
@@ -33,7 +35,8 @@ class EventBase(BaseModel):
     start_at: datetime
     end_at: datetime
     all_day: bool = False
-    tz: str = "UTC"
+    # The zone a series repeats in. Omitted: the user's zone on create, unchanged on update.
+    tz: TimeZoneName | None = None
 
     @model_validator(mode="after")
     def _end_after_start(self) -> "EventBase":
@@ -49,7 +52,7 @@ class EventCreate(EventBase):
 
 
 class EventUpdate(EventBase):
-    """Full replacement of mutable fields, costs, and tags."""
+    """Full replacement of mutable fields, costs, and tags (an omitted tz is kept)."""
 
     rrule: str | None = Field(default=None, max_length=1024)
     costs: list[CostIn] = Field(default_factory=list)

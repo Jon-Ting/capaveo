@@ -137,6 +137,22 @@ def test_import_keeps_a_plain_leading_apostrophe(auth_client) -> None:
     assert [t["name"] for t in ev["tags"]] == ["'Twas"]
 
 
+def test_import_zone_cell(auth_client) -> None:
+    """A valid tz cell is kept, a blank one means the user's zone, and junk skips the row."""
+    auth_client.patch("/auth/me", json={"timezone": "Australia/Sydney"})
+    rows = [
+        _row(title="Chicago", tz="America/Chicago"),
+        _row(title="Blank", tz=""),
+        _row(title="Junk", tz="=HYPERLINK(1)"),
+    ]
+    body = _upload(auth_client, "\n".join([HEADER_LINE, *rows]) + "\n").json()
+    assert body["imported"] == 2
+    assert [e["row"] for e in body["errors"]] == [3]
+    assert "Unknown time zone" in body["errors"][0]["reason"]
+    zones = {e["title"]: e["tz"] for e in auth_client.get("/events").json()}
+    assert zones == {"Chicago": "America/Chicago", "Blank": "Australia/Sydney"}
+
+
 def test_bad_row_skipped_with_reason(auth_client) -> None:
     good = _row(title="Good")
     bad_dates = _row(title="Bad", start="not-a-date")

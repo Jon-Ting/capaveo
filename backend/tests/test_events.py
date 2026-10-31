@@ -71,6 +71,27 @@ def test_read_update_delete(auth_client) -> None:
     assert auth_client.get(f"/events/{eid}").status_code == 404
 
 
+def test_event_zone_defaults_to_the_users(auth_client) -> None:
+    auth_client.patch("/auth/me", json={"timezone": "Australia/Sydney"})
+    assert auth_client.post("/events", json=EVENT).json()["tz"] == "Australia/Sydney"
+    explicit = auth_client.post("/events", json={**EVENT, "tz": "America/Chicago"})
+    assert explicit.json()["tz"] == "America/Chicago"
+
+
+def test_unknown_event_zone_rejected(auth_client) -> None:
+    resp = auth_client.post("/events", json={**EVENT, "tz": "Mars/Base"})
+    assert resp.status_code == 422
+    assert "Unknown time zone" in resp.text
+
+
+def test_update_keeps_the_zone_when_omitted(auth_client) -> None:
+    eid = auth_client.post("/events", json={**EVENT, "tz": "Australia/Sydney"}).json()["id"]
+    renamed = auth_client.put(f"/events/{eid}", json={**EVENT, "title": "Renamed"})
+    assert renamed.json()["tz"] == "Australia/Sydney"
+    moved = auth_client.put(f"/events/{eid}", json={**EVENT, "tz": "America/Chicago"})
+    assert moved.json()["tz"] == "America/Chicago"
+
+
 def test_create_with_tag(auth_client) -> None:
     tag_id = auth_client.post("/tags", json={"name": "Family", "kind": "people"}).json()["id"]
     payload = {**EVENT, "tag_ids": [tag_id]}

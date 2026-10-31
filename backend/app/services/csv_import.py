@@ -112,14 +112,17 @@ def _event_from_row(db: Session, user_id: uuid.UUID, row: dict[str, str]) -> Eve
         start_at=_datetime((row.get("start_at") or "").strip(), "start_at"),
         end_at=_datetime((row.get("end_at") or "").strip(), "end_at"),
         all_day=(row.get("all_day") or "").strip().lower() in ("true", "1", "yes"),
-        tz=(row.get("tz") or "").strip() or "UTC",
+        # Validated by EventCreate; a blank cell means the importing user's zone.
+        tz=(row.get("tz") or "").strip() or None,
         rrule=rrule,
         costs=_costs_from_row(row),
         tag_ids=_resolve_tag_ids(db, user_id, unescape_cell(row.get("tags") or "")),
     )
 
 
-def import_events_from_csv(db: Session, user_id: uuid.UUID, text: str) -> ImportSummary:
+def import_events_from_csv(
+    db: Session, user_id: uuid.UUID, text: str, *, default_tz: str
+) -> ImportSummary:
     """Import events from CSV text. One row per event; bad rows are skipped with a reason.
 
     duration_hours in the file is informational; start_at/end_at define the event.
@@ -140,7 +143,7 @@ def import_events_from_csv(db: Session, user_id: uuid.UUID, text: str) -> Import
             raise CsvImportError(f"CSV exceeds the {MAX_ROWS}-row limit")
         try:
             payload = _event_from_row(db, user_id, row)
-            create_event(db, user_id, payload)
+            create_event(db, user_id, payload, default_tz=default_tz)
             summary.imported += 1
         except (ValidationError, ValueError) as exc:
             db.rollback()  # discard the partial row (including any flushed tags)
