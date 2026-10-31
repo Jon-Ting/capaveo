@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   amountFor,
-  dateKey,
   intensityColor,
   legendStops,
   maxAbs,
@@ -51,25 +50,6 @@ describe("intensity", () => {
     const stops = legendStops(8, "energy");
     expect(stops.map((s) => s.label).join(" ")).toMatch(/restorative/);
     expect(stops.map((s) => s.label).join(" ")).toMatch(/draining/);
-  });
-});
-
-describe("dateKey (UTC-day attribution)", () => {
-  // Locks the known limitation: day attribution is by UTC calendar day, not the
-  // user's local day. A late-night local event stored as UTC ISO can key to the
-  // adjacent UTC day. See lib/intensity.ts dateKey doc + backend bucket_key.
-  it("keys by the UTC calendar day of the timestamp", () => {
-    expect(dateKey(new Date("2024-03-15T12:00:00Z"))).toBe("2024-03-15");
-  });
-
-  it("a late-night event west of UTC lands on the next UTC day", () => {
-    // 23:30 on Mar 15 at UTC-05:00 is 04:30 Mar 16 UTC -> attributed to Mar 16.
-    expect(dateKey(new Date("2024-03-16T04:30:00Z"))).toBe("2024-03-16");
-  });
-
-  it("an early-morning event east of UTC lands on the previous UTC day", () => {
-    // 01:00 on Mar 16 at UTC+09:00 is 16:00 Mar 15 UTC -> attributed to Mar 15.
-    expect(dateKey(new Date("2024-03-15T16:00:00Z"))).toBe("2024-03-15");
   });
 });
 

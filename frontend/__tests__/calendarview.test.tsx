@@ -34,6 +34,11 @@ function tint(container: HTMLElement, date: string): HTMLElement | null {
   return container.querySelector(`.day-intensity[data-date="${date}"]`);
 }
 
+// FullCalendar stamps each day cell with the cell's own date.
+function cell(container: HTMLElement, date: string): HTMLElement | null {
+  return container.querySelector(`td.fc-daygrid-day[data-date="${date}"]`);
+}
+
 describe("CalendarView intensity coloring", () => {
   beforeEach(() => {
     mockOccurrences = [];
@@ -94,6 +99,40 @@ describe("CalendarView intensity coloring", () => {
       );
       expect(cell).not.toBeNull();
     });
+  });
+
+  it("shows a day's load and budget marker on that day's own cell", async () => {
+    // East of UTC (TZ=Australia/Sydney), keying cells by their UTC date put each
+    // day's load on the next day's cell.
+    mockBuckets = [
+      {
+        period: DRAINING,
+        totals: { time: "2", energy: "8", money: "0" },
+        by_tag: null,
+        breaches: [
+          {
+            period: DRAINING,
+            resource_key: "energy",
+            tag: null,
+            limit: "3",
+            actual: "8",
+            overage: "5",
+          },
+        ],
+      },
+    ];
+
+    const { container } = render(<CalendarView />);
+
+    await waitFor(() =>
+      expect(cell(container, DRAINING)?.querySelector(".day-intensity")).not.toBeNull()
+    );
+    const own = cell(container, DRAINING)!;
+    expect(own.querySelector('.day-number[aria-label*="load 8.0"]')).not.toBeNull();
+    expect(own.querySelector(".day-breach")).not.toBeNull();
+    for (const neighbour of [dayKey(9), dayKey(11)]) {
+      expect(cell(container, neighbour)?.querySelector(".day-intensity")).toBeNull();
+    }
   });
 
   it("marks an over-budget day with a text reason, not color alone", async () => {

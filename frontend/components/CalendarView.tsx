@@ -14,7 +14,6 @@ import { localDateKey } from "../lib/datetime";
 import { useOccurrences } from "../lib/events";
 import {
   amountFor,
-  dateKey,
   dayIntensityColors,
   legendStops,
   maxAbs,
@@ -101,7 +100,8 @@ export function CalendarView() {
   // colors or breaches change (no navigation / remount needed).
   const renderDayCell = useCallback(
     (arg: DayCellContentArg) => {
-      const key = dateKey(arg.date);
+      // Day periods are local dates; arg.date is the cell's local midnight.
+      const key = localDateKey(arg.date);
       const color = dayColors.get(key);
       const breachedTags = breachedDays.get(key);
       const value = dayValues.get(key);

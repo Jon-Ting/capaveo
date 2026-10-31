@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { dateKey, dayIntensityColors, intensityColor, swatchColor } from "../lib/intensity";
+import { localDateKey } from "../lib/datetime";
+import { dayIntensityColors, intensityColor, swatchColor } from "../lib/intensity";
 import type { AggregateBucket } from "../lib/types";
 
 function bucket(
@@ -13,8 +14,16 @@ function bucket(
 }
 
 describe("calendar intensity", () => {
-  it("uses the day period as the calendar lookup key", () => {
-    expect(dateKey(new Date("2026-01-05T00:00:00Z"))).toBe("2026-01-05");
+  // Day periods are local dates, so a cell must look up its own local date. Run
+  // this under TZ=Australia/Sydney and TZ=America/Chicago too: in UTC the local
+  // and UTC dates always agree.
+  it("keys a calendar cell by its local date", () => {
+    // Cells start at local midnight, which east of UTC is still the previous UTC date.
+    expect(localDateKey(new Date(2026, 10, 4))).toBe("2026-11-04");
+    // Late evening west of UTC is already the next UTC date.
+    expect(localDateKey(new Date(2026, 10, 4, 23, 30))).toBe("2026-11-04");
+    // Zero-padded, and the first of the year stays in its own year.
+    expect(localDateKey(new Date(2027, 0, 1))).toBe("2027-01-01");
   });
 
   it("colors restorative and draining energy days against one max", () => {

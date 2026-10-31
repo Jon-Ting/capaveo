@@ -11,11 +11,6 @@ export function maxAbs(buckets: AggregateBucket[], resource: ResourceKey): numbe
   return buckets.reduce((m, b) => Math.max(m, Math.abs(amountFor(b, resource))), 0);
 }
 
-/** The "YYYY-MM-DD" key a calendar cell uses to look up its day aggregate bucket. */
-export function dateKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
 /** Map day aggregate periods to colors using one relative scale for the view. */
 export function dayIntensityColors(
   buckets: AggregateBucket[],
