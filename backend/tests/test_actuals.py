@@ -189,6 +189,15 @@ def test_amounts_are_validated(sydney_client: Any) -> None:
     assert _put(sydney_client, eid, MAR_16, money="1e10").status_code == 422
 
 
+def test_event_costs_no_longer_take_an_actual(sydney_client: Any) -> None:
+    """An old client's series-wide actual is refused, not silently dropped."""
+    payload = {
+        **ONE_OFF,
+        "costs": [{"resource_key": "energy", "estimated_amount": "5", "actual_amount": "8"}],
+    }
+    assert sydney_client.post("/events", json=payload).status_code == 422
+
+
 def test_an_actual_without_an_estimate_is_measured_against_zero(sydney_client: Any) -> None:
     eid = _create(sydney_client, ONE_OFF)  # estimates energy only
     _put(sydney_client, eid, ONE_OFF_START, money="30")

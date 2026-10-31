@@ -15,6 +15,9 @@ INPUT_RESOURCE_KEYS = ("energy", "money")
 class CostIn(BaseModel):
     """An estimated cost for one resource. Actuals are logged per occurrence instead."""
 
+    # Reject an old client's `actual_amount` loudly rather than dropping it unsaved.
+    model_config = ConfigDict(extra="forbid")
+
     resource_key: str = Field(pattern="^(energy|money)$")
     estimated_amount: Decimal
 
