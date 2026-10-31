@@ -26,7 +26,7 @@ class ActualTotals(BaseModel):
 
 
 class ResourceVariance(BaseModel):
-    """Actual minus estimated, per user-entered resource; None where no actual logged."""
+    """Σ(actual − estimate) over the occurrences that logged an actual; None where none did."""
 
     energy: Decimal | None = None
     money: Decimal | None = None

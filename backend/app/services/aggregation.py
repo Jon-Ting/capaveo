@@ -52,6 +52,7 @@ class _Accumulator:
     def __init__(self) -> None:
         self.totals = _empty_totals()
         self.actuals = _empty_actuals()
+        self.variances = _empty_actuals()
 
     def add(self, occ: OccurrenceOut) -> None:
         self.totals["time"] += Decimal(str(occ.duration_hours))
@@ -61,8 +62,10 @@ class _Accumulator:
                 continue
             self.totals[key] += cost.estimated_amount
             if cost.actual_amount is not None:
-                current = self.actuals[key]
-                self.actuals[key] = cost.actual_amount + (current or Decimal("0"))
+                self.actuals[key] = cost.actual_amount + (self.actuals[key] or Decimal("0"))
+                # Only an occurrence with an actual can miss its estimate.
+                miss = cost.actual_amount - cost.estimated_amount
+                self.variances[key] = miss + (self.variances[key] or Decimal("0"))
 
     def resource_totals(self) -> ResourceTotals:
         return ResourceTotals(**self.totals)
@@ -71,12 +74,8 @@ class _Accumulator:
         return ActualTotals(**self.actuals)
 
     def variance(self) -> ResourceVariance:
-        """Actual minus estimated per resource; None where no actual was logged."""
-        out: dict[str, Decimal | None] = {}
-        for key in ACTUAL_RESOURCE_KEYS:
-            actual = self.actuals[key]
-            out[key] = None if actual is None else actual - self.totals[key]
-        return ResourceVariance(**out)
+        """Σ(actual − estimate) over occurrences that logged an actual; None where none did."""
+        return ResourceVariance(**self.variances)
 
 
 def aggregate(
@@ -89,10 +88,10 @@ def aggregate(
 
     Periods are local days, weeks (from Monday 00:00), months and years in the user's
     zone `tz`. Each bucket carries estimated totals, logged-actual totals (absent where
-    no actual was logged), and the estimated-vs-actual variance. When group_by_tag is
-    set, each bucket also carries a per-tag breakdown; an occurrence with multiple tags
-    contributes to each of its tags, and an untagged occurrence is grouped under
-    '(untagged)'.
+    no actual was logged), and the variance of the occurrences that logged an actual.
+    When group_by_tag is set, each bucket also carries a per-tag breakdown; an occurrence
+    with multiple tags contributes to each of its tags, and an untagged occurrence is
+    grouped under '(untagged)'.
     """
     if granularity not in VALID_GRANULARITIES:
         raise ValueError(f"Unknown granularity: {granularity}")
