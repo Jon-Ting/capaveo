@@ -120,6 +120,36 @@ def window_period_starts(
     return starts
 
 
+def time_by_period(occ: OccurrenceOut, granularity: Granularity, tz: str) -> dict[str, Decimal]:
+    """Split an occurrence's time load (hours) across the local periods it covers.
+
+    D5 rules: an all-day event counts 0 h of time. A timed event is charged to the
+    period its start falls in, and when it spans a period boundary (e.g. past local
+    midnight) its hours are split across each period by the real time spent in each.
+    Energy, money and the occurrence count stay on the start period (handled in
+    `_Accumulator.add`); only time is apportioned here.
+    """
+    if occ.all_day:
+        return {}
+    # duration_hours is the system's source of truth for time load; derive the end
+    # from it so a split always sums back to the occurrence's full duration.
+    start = as_utc(occ.start_at)
+    total = Decimal(str(occ.duration_hours))
+    end = start + timedelta(hours=float(total))
+    if end <= start:
+        return {bucket_key(start, granularity, tz): Decimal("0")}
+    split: dict[str, Decimal] = defaultdict(Decimal)
+    cursor = start
+    while cursor < end:
+        # The start of the period after the one `cursor` is in bounds this slice.
+        next_boundary = shift_period(period_start(cursor, granularity, tz), granularity, 1, tz)
+        slice_end = min(next_boundary, end)
+        hours = Decimal(str((slice_end - cursor).total_seconds())) / Decimal("3600")
+        split[bucket_key(cursor, granularity, tz)] += hours
+        cursor = slice_end
+    return dict(split)
+
+
 def _empty_totals() -> dict[str, Decimal]:
     return {"time": Decimal("0"), "energy": Decimal("0"), "money": Decimal("0")}
 
@@ -138,9 +168,18 @@ class _Accumulator:
         self.actuals = _empty_actuals()
         self.variances = _empty_actuals()
 
+    def add_time(self, hours: Decimal) -> None:
+        """Add a (possibly split) slice of an occurrence's time load to this bucket."""
+        self.totals["time"] += hours
+
     def add(self, occ: OccurrenceOut) -> None:
+        """Add an occurrence's energy, money, actuals and count to its start bucket.
+
+        Time is not added here: it is split across periods by `time_by_period` and
+        applied with `add_time`, so an all-day event adds 0 h and an overnight one
+        is charged to each day it covers.
+        """
         self.count += 1
-        self.totals["time"] += Decimal(str(occ.duration_hours))
         for cost in occ.costs:
             key = cost.resource_key
             if key not in ACTUAL_RESOURCE_KEYS:
@@ -192,10 +231,16 @@ def aggregate(
     for occ in occurrences:
         key = bucket_key(occ.start_at, granularity, tz)
         buckets[key].add(occ)
+        labels = [t.name for t in occ.tags] or ["(untagged)"]
         if group_by_tag:
-            labels = [t.name for t in occ.tags] or ["(untagged)"]
             for label in labels:
                 tag_buckets[key][label].add(occ)
+        # Time (and only time) is split across the periods the occurrence covers.
+        for time_key, hours in time_by_period(occ, granularity, tz).items():
+            buckets[time_key].add_time(hours)
+            if group_by_tag:
+                for label in labels:
+                    tag_buckets[time_key][label].add_time(hours)
 
     result: list[AggregateBucket] = []
     for key in sorted(buckets) if periods is None else periods:

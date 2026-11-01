@@ -3,6 +3,7 @@
 import base64
 import json
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -257,6 +258,63 @@ def test_all_day_event_uses_date_fields() -> None:
     payload = _to_google(ev)
     assert "date" in payload["start"]
     assert "dateTime" not in payload["start"]
+
+
+def test_all_day_event_anchors_to_local_midnight_in_its_zone() -> None:
+    """A date-only Google event is read as midnight in its zone, not UTC midnight.
+
+    East of UTC, UTC midnight reads as mid-morning on the stored day; parsing the
+    date at local midnight keeps the right calendar day in the user's zone.
+    """
+    item = {
+        "id": "leave-1",
+        "summary": "Leave",
+        "status": "confirmed",
+        # Google sends a bare date and the calendar's zone for all-day events.
+        "start": {"date": "2026-12-21", "timeZone": "Australia/Sydney"},
+        "end": {"date": "2026-12-24", "timeZone": "Australia/Sydney"},
+        "updated": "2026-12-01T00:00:00Z",
+    }
+    parsed = _parse_event(item)
+    assert parsed.all_day is True
+    assert parsed.tz == "Australia/Sydney"
+    sydney = ZoneInfo("Australia/Sydney")
+    # Both ends land on local midnight of the intended calendar date.
+    assert parsed.start_at.astimezone(sydney) == datetime(2026, 12, 21, tzinfo=sydney)
+    assert parsed.end_at.astimezone(sydney) == datetime(2026, 12, 24, tzinfo=sydney)
+    # Stored as a UTC instant, Sydney's 21 Dec midnight is the 20th in UTC.
+    assert parsed.start_at == datetime(2026, 12, 20, 13, 0, tzinfo=UTC)
+
+
+def test_all_day_event_without_zone_defaults_to_utc_midnight() -> None:
+    """A date-only node with no zone falls back to UTC midnight (unchanged behaviour)."""
+    item = {
+        "id": "leave-2",
+        "summary": "Leave",
+        "status": "confirmed",
+        "start": {"date": "2026-12-21"},
+        "end": {"date": "2026-12-22"},
+        "updated": "2026-12-01T00:00:00Z",
+    }
+    parsed = _parse_event(item)
+    assert parsed.all_day is True
+    assert parsed.start_at == datetime(2026, 12, 21, tzinfo=UTC)
+
+
+def test_all_day_round_trips_through_google_payload_in_a_non_utc_zone() -> None:
+    """Parsing then re-emitting an all-day event preserves its calendar date."""
+    item = {
+        "id": "leave-3",
+        "summary": "Leave",
+        "status": "confirmed",
+        "start": {"date": "2026-12-21", "timeZone": "Australia/Sydney"},
+        "end": {"date": "2026-12-24", "timeZone": "Australia/Sydney"},
+        "updated": "2026-12-01T00:00:00Z",
+    }
+    parsed = _parse_event(item)
+    payload = _to_google(parsed)
+    assert payload["start"]["date"] == "2026-12-21"
+    assert payload["end"]["date"] == "2026-12-24"
 
 
 # --- helpers ---------------------------------------------------------------

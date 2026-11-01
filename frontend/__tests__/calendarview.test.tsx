@@ -166,6 +166,40 @@ describe("CalendarView intensity coloring", () => {
   });
 });
 
+describe("CalendarView all-day events", () => {
+  beforeEach(() => {
+    mockOccurrences = [];
+    mockBuckets = [];
+  });
+
+  it("renders an all-day occurrence as an all-day event (no time shown)", async () => {
+    mockOccurrences = [
+      {
+        event_id: "ad1",
+        title: "Leave",
+        // Local midnight of the 10th; FullCalendar renders it on the day row.
+        start_at: new Date(`${DRAINING}T00:00:00`).toISOString(),
+        end_at: new Date(`${dayKey(11)}T00:00:00`).toISOString(),
+        all_day: true,
+        duration_hours: 24,
+        is_recurring: false,
+        costs: [],
+        tags: [],
+      },
+    ];
+
+    const { container } = render(<CalendarView />);
+
+    const event = await waitFor(() => {
+      const el = screen.getByText("Leave").closest(".fc-event");
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    // All-day daygrid events carry no time prefix, unlike timed ones.
+    expect(event.querySelector(".fc-event-time")).toBeNull();
+  });
+});
+
 // The local Monday of the week containing `date`: the backend's week key
 // (services/aggregation.py bucket_key).
 function mondayOf(date: Date): string {

@@ -53,6 +53,7 @@ export interface Occurrence {
   title: string;
   start_at: string;
   end_at: string;
+  all_day: boolean;
   duration_hours: number;
   is_recurring: boolean;
   costs: Cost[];

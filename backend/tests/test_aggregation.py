@@ -7,10 +7,16 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.schemas.event import CostOut, OccurrenceOut, TagRef
-from app.services.aggregation import aggregate, bucket_key, period_start, shift_period
+from app.services.aggregation import (
+    aggregate,
+    bucket_key,
+    period_start,
+    shift_period,
+    time_by_period,
+)
 
 
-def _occ(start, hours, energy=0, money=0, tags=()):
+def _occ(start, hours, energy=0, money=0, tags=(), all_day=False):
     costs = [
         CostOut(resource_key="energy", estimated_amount=Decimal(str(energy))),
         CostOut(resource_key="money", estimated_amount=Decimal(str(money))),
@@ -22,7 +28,8 @@ def _occ(start, hours, energy=0, money=0, tags=()):
         event_id=__import__("uuid").uuid4(),
         title="x",
         start_at=start,
-        end_at=start,
+        end_at=start + timedelta(hours=hours),
+        all_day=all_day,
         duration_hours=hours,
         is_recurring=False,
         costs=costs,
@@ -125,7 +132,11 @@ def test_aggregate_groups_by_local_week() -> None:
     result = aggregate(
         [_occ(monday_morning, 1.0, energy=2), _occ(sunday_night, 1.0, energy=3)], "week", tz=SYD
     )
-    assert [(b.period, b.totals.energy) for b in result] == [("2026-11-09", Decimal("5"))]
+    # Energy stays on each event's start week; the Sunday 23:30 event's time spills 0.5 h
+    # into the next week (D5 split), but its energy does not.
+    by_week = {(b.period, b.totals.energy) for b in result}
+    assert ("2026-11-09", Decimal("5")) in by_week
+    assert ("2026-11-16", Decimal("0")) in by_week
 
 
 def test_aggregate_with_periods_returns_exactly_those_periods() -> None:
@@ -199,3 +210,69 @@ def test_multi_tag_occurrence_counts_in_each_tag() -> None:
 def test_no_breakdown_without_group_by() -> None:
     result = aggregate([_occ(_dt(2026, 1, 5), 1.0)], "day")
     assert result[0].by_tag is None
+
+
+# --- D5: all-day and multi-day time rules ----------------------------------
+
+
+def test_all_day_event_counts_zero_time_but_keeps_costs() -> None:
+    """An all-day event adds 0 h of time; its energy/money still count on the day."""
+    occ = _occ(_dt(2026, 1, 5, 0), 24.0, energy=3, money=50, all_day=True)
+    result = aggregate([occ], "day")
+    assert len(result) == 1
+    assert result[0].period == "2026-01-05"
+    assert result[0].totals.time == Decimal("0")
+    assert result[0].totals.energy == Decimal("3")
+    assert result[0].totals.money == Decimal("50")
+    assert result[0].occurrence_count == 1
+
+
+def test_time_by_period_all_day_is_empty() -> None:
+    assert time_by_period(_occ(_dt(2026, 1, 5, 0), 24.0, all_day=True), "day", "UTC") == {}
+
+
+def test_overnight_event_splits_time_across_two_days() -> None:
+    """A 22:00–02:00 event charges 2 h to its start day and 2 h to the next."""
+    occ = _occ(datetime(2026, 1, 5, 22, tzinfo=UTC), 4.0, energy=5)
+    result = aggregate([occ], "day")
+    by_period = {b.period: b.totals.time for b in result}
+    assert by_period == {"2026-01-05": Decimal("2"), "2026-01-06": Decimal("2")}
+    # Energy and the occurrence count stay on the start day only.
+    start_day = next(b for b in result if b.period == "2026-01-05")
+    spill_day = next(b for b in result if b.period == "2026-01-06")
+    assert start_day.totals.energy == Decimal("5")
+    assert start_day.occurrence_count == 1
+    assert spill_day.totals.energy == Decimal("0")
+    assert spill_day.occurrence_count == 0
+
+
+def test_overnight_split_uses_local_midnight_in_the_users_zone() -> None:
+    """Split boundaries are the user's local midnights, not UTC midnight."""
+    # 23:00–01:00 Sydney on 5–6 Jan 2026 (AEDT, +11): 13:00 UTC to 14:00 UTC next day.
+    start = datetime(2026, 1, 5, 23, tzinfo=ZoneInfo(SYD))
+    occ = _occ(start.astimezone(UTC), 2.0)
+    result = aggregate([occ], "day", tz=SYD)
+    by_period = {b.period: b.totals.time for b in result}
+    assert by_period == {"2026-01-05": Decimal("1"), "2026-01-06": Decimal("1")}
+
+
+def test_multi_day_timed_event_splits_across_every_day_it_covers() -> None:
+    """A 48 h timed event starting at midnight covers three local days."""
+    occ = _occ(_dt(2026, 1, 5, 0), 48.0)
+    result = aggregate([occ], "day")
+    by_period = {b.period: b.totals.time for b in result}
+    assert by_period == {
+        "2026-01-05": Decimal("24"),
+        "2026-01-06": Decimal("24"),
+    }
+    # The split always sums back to the full duration.
+    assert sum(by_period.values()) == Decimal("48")
+
+
+def test_overnight_split_respects_group_by_tag() -> None:
+    """A tagged overnight event's split time appears under its tag on each day."""
+    occ = _occ(datetime(2026, 1, 5, 22, tzinfo=UTC), 4.0, tags=("Work",))
+    result = aggregate([occ], "day", group_by_tag=True)
+    time_by_tag = {b.period: {t.tag: t.totals.time for t in b.by_tag} for b in result}
+    assert time_by_tag["2026-01-05"]["Work"] == Decimal("2")
+    assert time_by_tag["2026-01-06"]["Work"] == Decimal("2")

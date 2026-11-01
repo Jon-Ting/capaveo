@@ -157,7 +157,11 @@ def test_variance_property_matches_logged_misses_per_tag_and_total() -> None:
                 )
             )
 
-        [bucket] = aggregate(occurrences, "week", group_by_tag=True, tz=SYDNEY)
+        # An event starting late on Sunday splits its *time* into the next week (D5),
+        # which can add a second, empty-variance bucket; variance stays on the start
+        # week, so assert against it.
+        buckets = aggregate(occurrences, "week", group_by_tag=True, tz=SYDNEY)
+        bucket = next(b for b in buckets if b.period == "2026-03-30")
 
         assert bucket.period == "2026-03-30"
         for key in ("energy", "money"):

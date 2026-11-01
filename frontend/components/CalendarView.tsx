@@ -152,6 +152,9 @@ export function CalendarView() {
         title: o.is_recurring ? `\u21BB ${o.title}` : o.title, // ↻ recurrence badge
         start: o.start_at,
         end: o.end_at,
+        // All-day events render on the day row; FullCalendar ignores the time
+        // component, so a leave day shows on its date rather than at a wall time.
+        allDay: o.all_day,
         extendedProps: { eventId: o.event_id, occurrenceStart: o.start_at },
       })),
     [occurrences]

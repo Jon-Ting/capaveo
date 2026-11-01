@@ -199,6 +199,7 @@ def expand_event_occurrences(db: Session, events, window_start, window_end) -> l
                     title=event.title,
                     start_at=occ_start,
                     end_at=occ_start + duration,
+                    all_day=event.all_day,
                     duration_hours=round(duration.total_seconds() / 3600.0, 4),
                     is_recurring=event.rrule is not None,
                     costs=_occurrence_costs(event, key_map, logged.get(occ_start, {})),

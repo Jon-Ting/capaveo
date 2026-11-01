@@ -6,7 +6,7 @@ verification always on.
 """
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
 
 import httpx
@@ -20,6 +20,7 @@ from app.services.providers.base import (
     TokenRevokedError,
 )
 from app.services.recurrence import as_utc
+from app.services.timezones import zone_info
 
 logger = logging.getLogger(__name__)
 
@@ -262,9 +263,12 @@ def _parse_event(item: dict) -> ExternalEvent:
     start_raw = item.get("start", {})
     end_raw = item.get("end", {})
     all_day = "date" in start_raw
-    start_at = _parse_dt(start_raw)
-    end_at = _parse_dt(end_raw)
     tz = start_raw.get("timeZone") or "UTC"
+    # An all-day node is a bare calendar date with no zone; anchor it to local
+    # midnight in the event's zone so it lands on the right day (a UTC midnight
+    # would read as mid-morning, and the wrong day, east of UTC).
+    start_at = _parse_dt(start_raw, tz)
+    end_at = _parse_dt(end_raw, tz)
     rrule, exdates = _parse_recurrence(item.get("recurrence"))
     updated = item.get("updated")
     return ExternalEvent(
@@ -282,12 +286,17 @@ def _parse_event(item: dict) -> ExternalEvent:
     )
 
 
-def _parse_dt(node: dict) -> datetime:
-    """Parse a Google start/end node (dateTime for timed, date for all-day)."""
+def _parse_dt(node: dict, tz: str = "UTC") -> datetime:
+    """Parse a Google start/end node (dateTime for timed, date for all-day).
+
+    A date-only (all-day) value is read as local midnight in `tz` and returned as a
+    UTC instant, so its local date is preserved rather than shifted by the offset.
+    """
     if "dateTime" in node:
         return as_utc(datetime.fromisoformat(node["dateTime"]))
     if "date" in node:
-        return as_utc(datetime.fromisoformat(node["date"]))
+        day = date.fromisoformat(node["date"])
+        return datetime.combine(day, time(), tzinfo=zone_info(tz)).astimezone(UTC)
     raise ProviderError("Google event start/end missing dateTime and date")
 
 
@@ -315,8 +324,11 @@ def _to_google(event: ExternalEvent) -> dict:
         "description": event.description,
     }
     if event.all_day:
-        payload["start"] = {"date": event.start_at.date().isoformat()}
-        payload["end"] = {"date": event.end_at.date().isoformat()}
+        # The stored instants are local midnight in the event's zone; emit the
+        # local calendar date, not the UTC date, so the day survives the round trip.
+        zone = zone_info(event.tz)
+        payload["start"] = {"date": as_utc(event.start_at).astimezone(zone).date().isoformat()}
+        payload["end"] = {"date": as_utc(event.end_at).astimezone(zone).date().isoformat()}
     else:
         payload["start"] = {"dateTime": event.start_at.isoformat(), "timeZone": event.tz}
         payload["end"] = {"dateTime": event.end_at.isoformat(), "timeZone": event.tz}

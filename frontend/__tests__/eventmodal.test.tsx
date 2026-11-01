@@ -97,6 +97,50 @@ describe("EventModal (create mode)", () => {
   });
 });
 
+describe("EventModal all-day", () => {
+  it("switches start/end to date inputs when All day is toggled on", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const start = screen.getByLabelText(/^start$/i) as HTMLInputElement;
+    expect(start.type).toBe("datetime-local");
+    fireEvent.click(screen.getByRole("checkbox", { name: /all day/i }));
+    expect((screen.getByLabelText(/^start$/i) as HTMLInputElement).type).toBe("date");
+    expect((screen.getByLabelText(/^end$/i) as HTMLInputElement).type).toBe("date");
+  });
+
+  it("creates an all-day event stored at local midnight of the picked date", async () => {
+    createMut.mutateAsync.mockClear();
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Leave" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /all day/i }));
+    fireEvent.change(screen.getByLabelText(/^start$/i), { target: { value: "2026-12-21" } });
+    fireEvent.change(screen.getByLabelText(/^end$/i), { target: { value: "2026-12-24" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(createMut.mutateAsync).toHaveBeenCalled());
+    const arg = createMut.mutateAsync.mock.calls[0][0];
+    expect(arg.all_day).toBe(true);
+    // Stored as the local midnight of the date; its local date round-trips.
+    expect(new Date(arg.start_at)).toEqual(new Date("2026-12-21T00:00:00"));
+    expect(new Date(arg.end_at)).toEqual(new Date("2026-12-24T00:00:00"));
+  });
+
+  it("seeds an all-day event with date inputs in edit mode", () => {
+    const allDayEvent = {
+      ...editEvent,
+      id: "ad1",
+      all_day: true,
+      start_at: new Date("2026-12-21T00:00:00").toISOString(),
+      end_at: new Date("2026-12-24T00:00:00").toISOString(),
+    };
+    eventForId = () => allDayEvent;
+    render(<EventModal eventId="ad1" onClose={() => {}} />);
+    expect(screen.getByRole("checkbox", { name: /all day/i })).toBeChecked();
+    const start = screen.getByLabelText(/^start$/i) as HTMLInputElement;
+    expect(start.type).toBe("date");
+    expect(start.value).toBe("2026-12-21");
+    eventForId = () => editEvent;
+  });
+});
+
 describe("EventModal start/end validation", () => {
   const fillEvent = (start: string, end: string) => {
     fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Workshop" } });

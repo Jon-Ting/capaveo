@@ -103,6 +103,7 @@ class OccurrenceOut(BaseModel):
     title: str
     start_at: datetime
     end_at: datetime
+    all_day: bool = False
     duration_hours: float
     is_recurring: bool
     costs: list[CostOut]

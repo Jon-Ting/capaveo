@@ -4,7 +4,14 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError } from "../lib/api";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { actualAmount, costAmount, isoToLocalInput, localInputToIso } from "../lib/datetime";
+import {
+  actualAmount,
+  costAmount,
+  dateToUtcMidnight,
+  isoToLocalDate,
+  isoToLocalInput,
+  localInputToIso,
+} from "../lib/datetime";
 import { formatEnergy, formatMoney } from "../lib/format";
 import {
   useCancelOccurrence,
@@ -57,6 +64,7 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   const createTag = useCreateTag();
 
   const [title, setTitle] = useState("");
+  const [allDay, setAllDay] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [energy, setEnergy] = useState("");
@@ -81,8 +89,14 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   useEffect(() => {
     if (isEdit && existing) {
       setTitle(existing.title);
-      setStart(isoToLocalInput(existing.start_at));
-      setEnd(isoToLocalInput(existing.end_at));
+      setAllDay(existing.all_day);
+      if (existing.all_day) {
+        setStart(isoToLocalDate(existing.start_at));
+        setEnd(isoToLocalDate(existing.end_at));
+      } else {
+        setStart(isoToLocalInput(existing.start_at));
+        setEnd(isoToLocalInput(existing.end_at));
+      }
       setEnergy(costAmount(existing.costs, "energy"));
       setMoney(costAmount(existing.costs, "money"));
       const rec = parseRrule(existing.rrule);
@@ -180,16 +194,26 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
     return composeRrule({ freq, interval: Math.max(1, interval), end });
   };
 
+  // Switch the start/end fields between a wall-clock time and a plain date,
+  // converting whatever is already entered so the day is kept.
+  const toggleAllDay = (next: boolean) => {
+    setAllDay(next);
+    setStart((s) => (s ? (next ? s.slice(0, 10) : `${s.slice(0, 10)}T09:00`) : s));
+    setEnd((e) => (e ? (next ? e.slice(0, 10) : `${e.slice(0, 10)}T10:00`) : e));
+  };
+
   const buildInput = (): EventInput => {
     const costs: CostInput[] = [];
     if (energy.trim() !== "") costs.push({ resource_key: "energy", estimated_amount: energy });
     if (money.trim() !== "") costs.push({ resource_key: "money", estimated_amount: money });
     return {
       title,
-      start_at: localInputToIso(start),
-      end_at: localInputToIso(end),
-      // The times above were typed in the browser's zone, so a new series repeats there.
-      // An edit keeps the event's own zone.
+      all_day: allDay,
+      // All-day events store the local midnight of their date; timed events the
+      // wall-clock time. Both are read in the browser's zone, which the form also
+      // sends as the event's tz on create (an edit keeps the event's own zone).
+      start_at: allDay ? dateToUtcMidnight(start) : localInputToIso(start),
+      end_at: allDay ? dateToUtcMidnight(end) : localInputToIso(end),
       tz: isEdit ? existing?.tz : browserTimeZone(),
       rrule: currentRrule(),
       costs,
@@ -326,12 +350,21 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
           <label htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} required />
 
+          <label className="inline-label">
+            <input
+              type="checkbox"
+              checked={allDay}
+              onChange={(e) => toggleAllDay(e.target.checked)}
+            />
+            All day
+          </label>
+
           <div className="row">
             <div>
               <label htmlFor="start">Start</label>
               <input
                 id="start"
-                type="datetime-local"
+                type={allDay ? "date" : "datetime-local"}
                 value={start}
                 onChange={(e) => setStart(e.target.value)}
                 required
@@ -341,7 +374,7 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
               <label htmlFor="end">End</label>
               <input
                 id="end"
-                type="datetime-local"
+                type={allDay ? "date" : "datetime-local"}
                 value={end}
                 onChange={(e) => setEnd(e.target.value)}
                 required
