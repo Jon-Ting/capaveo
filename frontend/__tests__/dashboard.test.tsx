@@ -1,28 +1,53 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-// The dashboard composes an AuthGuard, NavBar, a date-range provider and ten
-// dynamically-imported panels. Stub them all so this test focuses purely on the
-// page's landmark/heading structure (task AX4).
-vi.mock("../components/AuthGuard", () => ({
-  AuthGuard: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+// The three dashboard pages (Calendar, Insights, Settings) share a DashboardShell
+// (AuthGuard + NavBar + date-range provider + main landmark) and render
+// dynamically-imported panels. Stub the shell and the panels so these tests focus
+// on each page's landmark/heading structure (task 4.5).
+vi.mock("../components/dashboard/DashboardShell", () => ({
+  DashboardShell: ({ title, children }: { title: string; children: React.ReactNode }) => (
+    <main>
+      <h1 className="sr-only">{title}</h1>
+      {children}
+    </main>
+  ),
 }));
-vi.mock("../components/NavBar", () => ({ NavBar: () => <nav /> }));
-vi.mock("../lib/dateRange", () => ({
-  DateRangeProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+
+// Each panel is irrelevant to the landmark assertions; render nothing.
+vi.mock("../components/dashboard/panels", () => ({
+  CalendarView: () => null,
+  ForecastSummaryPanel: () => null,
+  LoadView: () => null,
+  TagBreakdown: () => null,
+  PeopleLoadPanel: () => null,
+  CalibrationPanel: () => null,
+  BudgetManager: () => null,
+  TagManager: () => null,
+  EventImport: () => null,
+  ConnectionsManager: () => null,
+  CurrencyControl: () => null,
+  SustainableEnergyControl: () => null,
+  AccountPanel: () => null,
 }));
 
-// next/dynamic returns a component that renders nothing here; each panel is
-// irrelevant to the landmark assertions.
-vi.mock("next/dynamic", () => ({ default: () => () => null }));
+vi.mock("../components/dashboard/FirstRunGuide", () => ({
+  FirstRunGuide: () => null,
+}));
 
-import DashboardPage from "../app/dashboard/page";
+import CalendarPage from "../app/dashboard/page";
+import InsightsPage from "../app/dashboard/insights/page";
+import SettingsPage from "../app/dashboard/settings/page";
 
-describe("DashboardPage", () => {
-  it("has exactly one h1 and a main landmark", () => {
-    render(<DashboardPage />);
+describe.each([
+  ["Calendar", CalendarPage],
+  ["Insights", InsightsPage],
+  ["Settings", SettingsPage],
+])("%s page", (title, Page) => {
+  it("has exactly one h1 titled for the section and a main landmark", () => {
+    render(<Page />);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/capaveo dashboard/i);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(title);
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 });

@@ -1,8 +1,10 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+const pathname = vi.fn(() => "/dashboard");
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => pathname(),
 }));
 
 const downloadFile = vi.fn().mockResolvedValue(undefined);
@@ -68,6 +70,27 @@ describe("NavBar", () => {
     render(<NavBar />);
     const brand = screen.getByRole("link", { name: /capaveo/i });
     expect(brand).toHaveAttribute("href", "/dashboard");
+  });
+
+  it("links to the Calendar, Insights and Settings sections", () => {
+    render(<NavBar />);
+    expect(screen.getByRole("link", { name: "Calendar" })).toHaveAttribute("href", "/dashboard");
+    expect(screen.getByRole("link", { name: "Insights" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights"
+    );
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/dashboard/settings"
+    );
+  });
+
+  it("marks the current section as the active page", () => {
+    pathname.mockReturnValue("/dashboard/insights");
+    render(<NavBar />);
+    expect(screen.getByRole("link", { name: "Insights" })).toHaveAttribute("aria-current", "page");
+    // Calendar is only active on an exact match, not a prefix of a deeper route.
+    expect(screen.getByRole("link", { name: "Calendar" })).not.toHaveAttribute("aria-current");
   });
 
   it("opens the event modal from the persistent New event action", () => {

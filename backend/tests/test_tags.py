@@ -64,3 +64,59 @@ def test_update_missing_tag_404(auth_client) -> None:
     import uuid
 
     assert auth_client.put(f"/tags/{uuid.uuid4()}", json={"name": "X"}).status_code == 404
+
+
+def test_new_tags_get_distinct_palette_colors(auth_client) -> None:
+    # Without an explicit colour, tags cycle through the palette instead of all being grey.
+    colors = [auth_client.post("/tags", json={"name": f"T{i}"}).json()["color"] for i in range(3)]
+    assert colors[0] != "#888888"
+    assert len(set(colors)) == 3
+
+
+def test_explicit_color_is_respected(auth_client) -> None:
+    body = auth_client.post("/tags", json={"name": "Fixed", "color": "#123456"}).json()
+    assert body["color"] == "#123456"
+
+
+def test_create_tag_with_defaults(auth_client) -> None:
+    body = auth_client.post(
+        "/tags", json={"name": "Gym", "default_energy": "-2", "default_money": "15"}
+    ).json()
+    assert body["default_energy"] == "-2.00"
+    assert body["default_money"] == "15.00"
+
+
+def test_tag_defaults_optional(auth_client) -> None:
+    body = auth_client.post("/tags", json={"name": "Plain"}).json()
+    assert body["default_energy"] is None
+    assert body["default_money"] is None
+
+
+def test_update_tag_defaults(auth_client) -> None:
+    tid = auth_client.post("/tags", json={"name": "Work"}).json()["id"]
+    body = auth_client.put(
+        f"/tags/{tid}",
+        json={"name": "Work", "default_energy": "3", "default_money": "0"},
+    ).json()
+    assert body["default_energy"] == "3.00"
+    assert body["default_money"] == "0.00"
+
+
+def test_update_tag_clears_defaults_when_omitted(auth_client) -> None:
+    # TagUpdate is a full replace, so omitting the defaults clears them.
+    tid = auth_client.post("/tags", json={"name": "W", "default_energy": "2"}).json()["id"]
+    body = auth_client.put(f"/tags/{tid}", json={"name": "W"}).json()
+    assert body["default_energy"] is None
+
+
+def test_default_energy_out_of_scale_rejected(auth_client) -> None:
+    for amount in ("6", "-5.5"):
+        resp = auth_client.post("/tags", json={"name": f"T{amount}", "default_energy": amount})
+        assert resp.status_code == 422
+        assert "default energy must be between" in resp.text
+
+
+def test_default_money_negative_rejected(auth_client) -> None:
+    resp = auth_client.post("/tags", json={"name": "Neg", "default_money": "-1"})
+    assert resp.status_code == 422
+    assert "default money cannot be negative" in resp.text

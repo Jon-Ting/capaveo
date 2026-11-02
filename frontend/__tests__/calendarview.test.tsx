@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -134,6 +137,40 @@ describe("CalendarView intensity coloring", () => {
     for (const neighbour of [dayKey(9), dayKey(11)]) {
       expect(cell(container, neighbour)?.querySelector(".day-intensity")).toBeNull();
     }
+  });
+
+  it("renders the tint as a cell-filling overlay inside the day frame", async () => {
+    // The tint fills the whole day cell, not the ~24x26px day-number box. The
+    // overlay uses inset:0, and globals.css neutralises the day-number anchor as
+    // a containing block (position:static) so that inset resolves against
+    // .fc-daygrid-day-frame. Guard both: the overlay element and the CSS rule the
+    // fix depends on (jsdom does no layout, so the rule presence is the guard
+    // against a silent revert to the tiny-box behaviour).
+    mockBuckets = [
+      { period: DRAINING, totals: { time: "2", energy: "8", money: "0" }, by_tag: null },
+    ];
+
+    const { container } = render(<CalendarView />);
+
+    const el = await waitFor(() => {
+      const t = tint(container, DRAINING);
+      expect(t).not.toBeNull();
+      return t as HTMLElement;
+    });
+    // The overlay lives inside the day cell's frame (what we want it to fill),
+    // reached via the day-number anchor that FullCalendar nests content in.
+    expect(el.closest(".fc-daygrid-day-frame")).not.toBeNull();
+
+    const css = readFileSync(
+      resolve(__dirname, "../app/globals.css"),
+      "utf8"
+    );
+    // The day-number anchor must not be the overlay's containing block.
+    expect(css).toMatch(
+      /\.fc-daygrid-day-top\s+\.fc-daygrid-day-number\s*\{[^}]*position:\s*static/
+    );
+    // The overlay fills its containing block.
+    expect(css).toMatch(/\.day-intensity\s*\{[^}]*inset:\s*0/);
   });
 
   it("marks an over-budget day with a text reason, not color alone", async () => {

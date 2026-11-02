@@ -26,6 +26,9 @@ a {
   max-width: 1100px;
   margin: 0 auto;
   padding: 1rem;
+  /* Safety net: no panel (wide table, calendar grid) may scroll the page
+     sideways on a phone. overflow-x: clip keeps sticky/position working inside. */
+  overflow-x: clip;
 }
 
 .card {
@@ -81,6 +84,13 @@ button:disabled {
   color: var(--danger);
   font-size: 0.85rem;
   margin-top: 0.5rem;
+}
+
+/* Informational banner (e.g. "Your session expired") above a form. */
+.notice {
+  color: var(--accent);
+  font-size: 0.85rem;
+  margin: 0 0 0.75rem;
 }
 
 /* Distinct, retryable state for a failed read query — not an empty state. */
@@ -154,6 +164,42 @@ button:disabled {
   font-weight: 600;
 }
 
+.nav-links {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.nav-link {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.25rem 0;
+  border-bottom: 2px solid transparent;
+}
+
+.nav-link[aria-current="page"] {
+  color: inherit;
+  font-weight: 600;
+  border-bottom-color: currentColor;
+}
+
+/* First-run onboarding checklist on the Calendar page. */
+.first-run-guide {
+  margin-bottom: 1rem;
+  padding: 1rem 1.25rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.first-run-guide h2 {
+  margin-top: 0;
+}
+
+.first-run-guide ol {
+  margin-bottom: 0;
+}
+
 /* Time zone picker in the nav bar: keep long zone names from widening the bar. */
 .tz-control {
   display: flex;
@@ -191,6 +237,40 @@ button:disabled {
 .modal {
   width: 100%;
   max-width: 480px;
+  /* Cap the dialog to the viewport and let its body scroll, so a tall form
+     (recurrence + actuals + tags) fits on short screens like 1366x768 while the
+     action bar stays reachable. padding:0 here; the form and footer pad instead. */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 6rem);
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The dialog heading and the scrolling form body both sit inside the padded area;
+   only the action bar is pinned. */
+.modal > h3 {
+  padding: 1.5rem 1.5rem 0;
+}
+
+.modal > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+/* Everything above the action bar scrolls; the bar is the form's last child. */
+.modal > form > :not(.modal-actions) {
+  margin-left: 1.5rem;
+  margin-right: 1.5rem;
+}
+
+.modal-body-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 0.5rem;
 }
 
 .row {
@@ -200,13 +280,34 @@ button:disabled {
 
 .row > div {
   flex: 1;
+  /* Let a flex child shrink below its content's intrinsic width so a
+     datetime-local input (which has a wide minimum) doesn't overflow the row. */
+  min-width: 0;
 }
 
+/* A checkbox must not stretch to the full row width (the global input rule sets
+   width:100%), which would push its label text to the far edge. */
+.inline-label input[type="checkbox"] {
+  width: auto;
+  flex: none;
+}
+
+/* Keep the "Add tag" button on one line; it's a fixed-width action next to the
+   flexible new-tag input. */
+.row > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Sticky action bar: pinned to the dialog's bottom while the body scrolls. */
 .modal-actions {
   display: flex;
   gap: 0.5rem;
   align-items: center;
-  margin-top: 1.25rem;
+  margin-top: 0;
+  padding: 1rem 1.5rem;
+  background: #fff;
+  border-top: 1px solid var(--border);
 }
 
 button.danger {
@@ -243,14 +344,32 @@ button.danger {
 
 /* Day-cell intensity tint + budget-breach marker. Rendered declaratively via
    CalendarView's dayCellContent so it re-renders with React state (resource /
-   color / breach changes) instead of a one-time mount paint. The overlay fills
-   the day frame (.fc-daygrid-day-frame is position:relative) and sits below the
-   day number (.fc-daygrid-day-number is z-index:4) and the events. */
+   color / breach changes) instead of a one-time mount paint.
+
+   dayCellContent output lands inside the day-number anchor
+   (a.fc-daygrid-day-number), which FullCalendar sets position:relative — so a
+   plain inset:0 overlay was bounded by that ~24x26px number box, not the cell.
+   Neutralising the anchor as a containing block (position:static) lets the
+   overlay's inset:0 resolve against the day frame (.fc-daygrid-day-frame is
+   position:relative) and fill the whole cell, in month (dayGrid) and the week
+   all-day row (timeGrid) alike. The day number stays above the tint via our own
+   .day-number span's z-index. */
+.fc .fc-daygrid-day-top .fc-daygrid-day-number {
+  position: static;
+}
+
 .fc .day-intensity {
   position: absolute;
   inset: 0;
   pointer-events: none; /* keep dateClick working through the tint */
   z-index: 0;
+}
+
+/* Keep the day number legible above the tint (the anchor no longer carries its
+   own stacking context now that it is position:static). */
+.fc .fc-daygrid-day-top .day-number {
+  position: relative;
+  z-index: 4;
 }
 
 .fc .day-intensity--breach {
@@ -266,17 +385,27 @@ button.danger {
   color: var(--danger);
 }
 
-/* Visually hidden but available to assistive tech. */
+/* Visually hidden but available to assistive tech. A bare <table class="sr-only">
+   (LoadView, CalibrationPanel) ignores width:1px because table auto-layout sizes
+   to its content, so clip alone left a ~400px box in flow that scrolled the page
+   sideways on a phone. clip-path shrinks the painted box, and max-width + fixed
+   layout stop the table itself from establishing a wide box. */
 .sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
+  max-width: 1px;
   padding: 0;
   margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+table.sr-only {
+  table-layout: fixed;
 }
 
 /* Load view */
@@ -308,15 +437,11 @@ button.danger {
   width: auto;
 }
 
-.range-controls {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.range-controls button {
-  width: auto;
-  padding: 0.2rem 0.5rem;
+/* Dates a panel covers, shown in its header (e.g. "1 Oct – 31 Dec 2026"). */
+.range-label {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .totals-row {
@@ -334,6 +459,41 @@ button.danger {
 .totals-label {
   font-size: 0.75rem;
   color: var(--muted);
+}
+
+/* Draining / restorative breakdown shown under a net-energy total. */
+.totals-split {
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+}
+
+/* Wraps the always-mounted FullCalendar so loading/refetch overlays position
+   against it without unmounting the grid (see components/CalendarView.tsx). */
+.calendar-shell {
+  position: relative;
+}
+
+/* A thin top progress bar shown while a new window loads behind the kept data. */
+.calendar-refetching {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 6;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: calendar-refetching-slide 1.1s ease-in-out infinite;
+}
+
+@keyframes calendar-refetching-slide {
+  0% {
+    background-position: -40% 0;
+  }
+  100% {
+    background-position: 140% 0;
+  }
 }
 
 .legend {
@@ -420,6 +580,20 @@ table.breakdown th:not(:first-child) {
 
 .tag-manage-list button {
   padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.tag-manage-list li .tag-default {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted, #666);
+}
+
+.tag-manage-list li .tag-default input {
+  width: 4rem;
+  padding: 0.2rem 0.3rem;
   font-size: 0.8rem;
 }
 

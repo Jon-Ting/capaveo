@@ -4,7 +4,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,7 @@ from app.db import get_db
 from app.models.tag import Tag
 from app.models.user import User
 from app.schemas.tag import TagCreate, TagOut, TagUpdate
+from app.services.tag_palette import next_color
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,19 @@ def create_tag(
     user: User = Depends(get_current_user),
 ) -> Tag:
     """Create a tag for the current user."""
-    tag = Tag(user_id=user.id, name=payload.name, color=payload.color, kind=payload.kind)
+    # No colour given: pick a distinct palette colour, cycled by the user's tag count.
+    color = payload.color
+    if color is None:
+        existing = db.scalar(select(func.count()).select_from(Tag).where(Tag.user_id == user.id))
+        color = next_color(existing or 0)
+    tag = Tag(
+        user_id=user.id,
+        name=payload.name,
+        color=color,
+        kind=payload.kind,
+        default_energy=payload.default_energy,
+        default_money=payload.default_money,
+    )
     db.add(tag)
     try:
         db.commit()
@@ -65,6 +78,8 @@ def update_tag(
     tag.name = payload.name
     tag.color = payload.color
     tag.kind = payload.kind
+    tag.default_energy = payload.default_energy
+    tag.default_money = payload.default_money
     try:
         db.commit()
     except IntegrityError as exc:

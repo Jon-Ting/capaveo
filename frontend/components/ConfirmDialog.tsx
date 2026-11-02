@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef } from "react";
 
+import { useBodyScrollLock } from "../lib/scrollLock";
+
 interface Props {
   title: string;
   message: React.ReactNode;
@@ -25,6 +27,8 @@ export function ConfirmDialog({
   const headingId = useId();
   const bodyId = useId();
   const confirmRef = useRef<HTMLButtonElement>(null);
+  // Keep the page behind frozen (refcounted, so stacking over the EventModal is fine).
+  useBodyScrollLock();
 
   // Autofocus the confirm button so keyboard/AT users land inside the dialog.
   useEffect(() => {
