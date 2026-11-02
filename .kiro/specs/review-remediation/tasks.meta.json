@@ -1,0 +1,825 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "**0.1 Turn outbound sync off by default** (D6)": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378186750
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378205151
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378979742
+      }
+    ],
+    "**0.2 Show readable validation errors**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378187341
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378985369
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793380022079
+      }
+    ],
+    "**0.3 Protect the CSV export from formula injection** (security)": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378187450
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793380027340
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793380774687
+      }
+    ],
+    "**1.1 Time-zone-aware periods and recurrence** (D1). Heavy: do a short design pass first.": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378187545
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793380820465
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793420146336
+      }
+    ],
+    "**1.2 Calendar cells look up their own local date**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378187671
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793420152664
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793422676965
+      }
+    ],
+    "**1.3 Start calendar weeks on Monday**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378187777
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793422682032
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793429288464
+      }
+    ],
+    "**1.4 Correct actuals and variance** (D3)": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378187977
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793429293430
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793441077364
+      }
+    ],
+    "**1.5 Rolling line: fill empty periods and label it correctly** (D4)": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378188096
+      },
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793441098721
+      }
+    ],
+    "**1.6 All-day and multi-day events** (D5)": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378188241
+      },
+      {
+        "executionId": "debc5b07-bac7-4250-87e1-f627d287097f",
+        "chatSessionId": "sess_49fcfcfc-29a6-4be7-a3fb-268c75e9162d",
+        "timestamp": 1793457454760
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497699966
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497709142
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793505959988
+      }
+    ],
+    "**1.7 A forecast that works from day one**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378188391
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700099
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793505968641
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793513804604
+      }
+    ],
+    "**2.1 The event form keeps the fields it doesn't edit**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378188577
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700162
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793513809360
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793517688502
+      }
+    ],
+    "**2.2 Patch Google events instead of replacing them**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378188859
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700213
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793517692340
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793517895530
+      }
+    ],
+    "**2.3 Handle single-occurrence changes and time-zone EXDATEs**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378188965
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700243
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793517900316
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793522964933
+      }
+    ],
+    "**2.4 Push only what the user expects**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189062
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700273
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793522969792
+      }
+    ],
+    "**2.5 One bad event shouldn't stop a sync**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189150
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700300
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793523827344
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793524286572
+      }
+    ],
+    "**2.6 Connect flow and setup docs**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189312
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700337
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793524290845
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793524889056
+      }
+    ],
+    "**2.7 Ignore declined events**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189390
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700370
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793524895363
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793525067246
+      }
+    ],
+    "**3.1 Calendar navigation keeps its place, and the year view loads the whole year**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189470
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700393
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793525071846
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793533271245
+      }
+    ],
+    "**3.2 Logging back in after logging out**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189560
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700416
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793533276271
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793533465057
+      }
+    ],
+    "**3.3 Refresh every panel that depends on events and tags**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189646
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700443
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793533469090
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793533614605
+      }
+    ],
+    "**3.4 One visible date range**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189756
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700468
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793533620355
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793534681735
+      }
+    ],
+    "**3.5 Editing recurring events**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189839
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700492
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793534686311
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793539642392
+      }
+    ],
+    "**3.6 Create events from a selection**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378189931
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700523
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793539646268
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793539932273
+      }
+    ],
+    "**3.7 Budgets you can see and edit**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190023
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700572
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793539937358
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793540147710
+      }
+    ],
+    "**3.8 Contain panel failures**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190108
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700609
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793540152830
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793540362894
+      }
+    ],
+    "**3.9 Handle an expired session**": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190207
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700633
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793540366905
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793540598595
+      }
+    ],
+    "**4.1 Make the month-view colour fill the cell.** The overlay is 24×26 px because it": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190287
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700659
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793540604610
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793541268611
+      }
+    ],
+    "**4.2 Fix the event form layout.** The End field overflows the dialog. The \"Repeats\"": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190399
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700686
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793541273660
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793541949970
+      }
+    ],
+    "**4.3 Fix the phone layout.** The page scrolls 50 px sideways, because a screen-reader-only": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190507
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700709
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793541957168
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793542636163
+      }
+    ],
+    "**4.4 Tags.** Add rename and a colour picker. Give new tags distinct colours; today every": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190662
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700735
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793542643038
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793543082296
+      }
+    ],
+    "**4.5 Dashboard structure** (D7). Split it into Calendar, Insights and Settings, and add a": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190760
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700760
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793543088596
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793543356668
+      }
+    ],
+    "**5.1 Energy scale** (D2). Show the range and reference points in the form, validate in": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190856
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700787
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793543362414
+      }
+    ],
+    "**5.2 Default costs per tag.** Default energy and money per tag, applied to new and synced": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378190955
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700811
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793575607529
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793576337419
+      }
+    ],
+    "**5.3 Drain and recovery.** Show total draining and total restorative energy next to the": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191061
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700837
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793576343394
+      }
+    ],
+    "**5.4 Sustainable level.** Let the user set a sustainable weekly energy level, used instead": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191202
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700870
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793576836631
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793577552540
+      }
+    ],
+    "**6.1 README.** Cover current features (budgets, rolling load, sync, CSV import, forecast,": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191312
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700898
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793577559331
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793577673730
+      }
+    ],
+    "**6.2 Account basics.** Change password, and delete the account with all its data.": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191418
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700927
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793577678449
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793578155223
+      }
+    ],
+    "**6.3 CSV as a backup.** Export cancelled dates, tag kinds and colours, and budgets. Make": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191508
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700954
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793578160878
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793578958795
+      }
+    ],
+    "**6.4 Currency.** A per-user currency instead of hard-coded USD": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191563
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497700979
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793578966546
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793579515776
+      }
+    ],
+    "**6.5 Regression net.** In CI, run date-sensitive tests under both `TZ=Australia/Sydney`": [
+      {
+        "executionId": "002ece8b-ca37-49fe-9e12-b1fe7d966da8",
+        "chatSessionId": "sess_051a33ca-a747-4d61-a517-2bf1d67c45e8",
+        "timestamp": 1793378191623
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793497701007
+      },
+      {
+        "executionId": "993dc7cc-a1e4-42eb-b38a-eb65e1a4246c",
+        "chatSessionId": "sess_39937697-2720-46ac-a808-84ed054f1e2f",
+        "timestamp": 1793579521571
+      }
+    ]
+  }
+}
