@@ -1,0 +1,104 @@
+name: CI
+
+# Regression net (review-remediation 6.5): date-sensitive tests run under both
+# TZ=UTC and TZ=Australia/Sydney, because most of the time-zone bugs this remediation
+# fixed only surface east of UTC. See docs/browser-smoke.md for the manual smoke pass.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    name: backend (TZ=${{ matrix.tz }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [UTC, Australia/Sydney]
+
+    services:
+      # Matches docker-compose's db service. conftest.py defaults
+      # TEST_DATABASE_URL to localhost:5434, so map host 5434 -> container 5432.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U app"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Lint (ruff)
+        # Run the lint gate once; the test matrix covers the TZ variation.
+        if: matrix.tz == 'UTC'
+        run: uv run ruff check .
+
+      - name: Tests
+        env:
+          TZ: ${{ matrix.tz }}
+          # Dedicated test database on the service container (conftest creates app_test).
+          TEST_DATABASE_URL: postgresql+psycopg://app:app@localhost:5434/app
+        run: uv run pytest
+
+  frontend:
+    name: frontend (TZ=${{ matrix.tz }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [UTC, Australia/Sydney]
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests
+        env:
+          TZ: ${{ matrix.tz }}
+        run: npm run test
+
+      # Type check and build run once (they are TZ-independent). `next lint` is
+      # intentionally NOT the gate: it currently crashes with a circular-structure
+      # error from the eslintrc config, so tsc --noEmit is the type/lint gate.
+      - name: Type check
+        if: matrix.tz == 'UTC'
+        run: npx tsc --noEmit
+
+      - name: Build
+        if: matrix.tz == 'UTC'
+        run: npm run build
