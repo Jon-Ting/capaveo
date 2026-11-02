@@ -276,3 +276,41 @@ def test_overnight_split_respects_group_by_tag() -> None:
     time_by_tag = {b.period: {t.tag: t.totals.time for t in b.by_tag} for b in result}
     assert time_by_tag["2026-01-05"]["Work"] == Decimal("2")
     assert time_by_tag["2026-01-06"]["Work"] == Decimal("2")
+
+
+# --- 5.3: draining / restorative energy split -----------------------------
+
+
+def test_energy_split_into_draining_and_restorative() -> None:
+    """Positive energy sums into draining, negative into restorative; both sum to net."""
+    occ = [
+        _occ(_dt(2026, 1, 5), 1.0, energy=3),  # draining
+        _occ(_dt(2026, 1, 5), 1.0, energy=2),  # draining
+        _occ(_dt(2026, 1, 5), 1.0, energy=-4),  # restorative
+    ]
+    totals = aggregate(occ, "day")[0].totals
+    assert totals.energy == Decimal("1")
+    assert totals.energy_draining == Decimal("5")
+    assert totals.energy_restorative == Decimal("-4")
+    assert totals.energy_draining + totals.energy_restorative == totals.energy
+
+
+def test_energy_split_all_restorative() -> None:
+    """A day of only restorative events has zero draining and a negative net."""
+    totals = aggregate([_occ(_dt(2026, 1, 5), 1.0, energy=-2)], "day")[0].totals
+    assert totals.energy == Decimal("-2")
+    assert totals.energy_draining == Decimal("0")
+    assert totals.energy_restorative == Decimal("-2")
+
+
+def test_energy_split_follows_per_tag_breakdown() -> None:
+    """Each tag carries its own draining/restorative split."""
+    occ = [
+        _occ(_dt(2026, 1, 5), 1.0, energy=4, tags=("Work",)),
+        _occ(_dt(2026, 1, 6), 1.0, energy=-3, tags=("Rest",)),
+    ]
+    by_tag = {b.tag: b.totals for b in aggregate(occ, "week", group_by_tag=True)[0].by_tag}
+    assert by_tag["Work"].energy_draining == Decimal("4")
+    assert by_tag["Work"].energy_restorative == Decimal("0")
+    assert by_tag["Rest"].energy_draining == Decimal("0")
+    assert by_tag["Rest"].energy_restorative == Decimal("-3")

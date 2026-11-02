@@ -94,7 +94,14 @@ def get_forecast(
     user: User = Depends(get_current_user),
 ) -> ForecastSummary:
     """Project upcoming full local periods against budgets or the user's recent baseline."""
-    return build_forecast_summary(db, user.id, granularity, periods, tz=user.timezone)
+    return build_forecast_summary(
+        db,
+        user.id,
+        granularity,
+        periods,
+        tz=user.timezone,
+        sustainable_weekly_energy=user.sustainable_weekly_energy,
+    )
 
 
 def _attach_breaches(buckets, budgets, granularity, key_map) -> None:

@@ -28,7 +28,7 @@ vi.mock("../lib/peopleLoad", () => ({
 import { fireEvent } from "@testing-library/react";
 import { beforeEach } from "vitest";
 
-import { PeopleLoadPanel } from "../components/PeopleLoadPanel";
+import { energyColor, PeopleLoadPanel } from "../components/PeopleLoadPanel";
 
 describe("PeopleLoadPanel", () => {
   beforeEach(() => {
@@ -83,6 +83,13 @@ describe("PeopleLoadPanel", () => {
     render(<PeopleLoadPanel />);
     expect(screen.getByText(/people-category slice of/i)).toBeInTheDocument();
     expect(screen.getByText(/load by tag/i)).toBeInTheDocument();
+  });
+
+  it("colours bars by draining (orange) vs restorative (green), not tag colour", () => {
+    // Direction is encoded by energy sign, independent of the tag's own colour.
+    expect(energyColor(8)).toBe("#c66a1f"); // draining (positive)
+    expect(energyColor(-5)).toBe("#2da05a"); // restorative (negative)
+    expect(energyColor(0)).toBe("#c66a1f"); // zero/neutral reads as draining
   });
 
   it("associates the chart with the data table for assistive tech", () => {

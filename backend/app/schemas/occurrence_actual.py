@@ -6,20 +6,22 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.event import _check_amount
+
 # NUMERIC(12, 2) holds up to 10 integer digits; larger values would fail in the database.
 _AMOUNT_LIMIT = Decimal("1e10")
 
 
 class ActualIn(BaseModel):
-    """What one resource really cost for the occurrence (energy is signed, money isn't)."""
+    """What one resource really cost for the occurrence (energy is signed on the -5..+5 scale)."""
 
     resource_key: str = Field(pattern="^(energy|money)$")
     actual_amount: Decimal = Field(gt=-_AMOUNT_LIMIT, lt=_AMOUNT_LIMIT)
 
     @model_validator(mode="after")
-    def _money_non_negative(self) -> "ActualIn":
-        if self.resource_key == "money" and self.actual_amount < 0:
-            raise ValueError("money actual cannot be negative")
+    def _amount_in_range(self) -> "ActualIn":
+        # Same bounds as an estimate: money non-negative, energy on the fixed -5..+5 scale.
+        _check_amount(self.resource_key, self.actual_amount)
         return self
 
 

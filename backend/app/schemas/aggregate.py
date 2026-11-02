@@ -11,6 +11,11 @@ class ResourceTotals(BaseModel):
     time: Decimal
     energy: Decimal
     money: Decimal
+    # Energy is signed: the net is `energy`, split here into its two components.
+    # `energy_draining` sums the positive (draining) occurrences, `energy_restorative`
+    # the negative (restorative) ones kept negative, so draining + restorative == net.
+    energy_draining: Decimal = Decimal("0")
+    energy_restorative: Decimal = Decimal("0")
 
 
 class ActualTotals(BaseModel):

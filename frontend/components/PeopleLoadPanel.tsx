@@ -14,11 +14,20 @@ import {
 } from "recharts";
 
 import { useDateRange } from "../lib/dateRange";
+// Match the forecast/load status colours: restorative green, draining orange.
+const RESTORATIVE = "#2da05a";
+const DRAINING = "#c66a1f";
+
+// Colour a people-category bar by direction: restorative (energy < 0) vs draining.
+export function energyColor(value: number): string {
+  return value < 0 ? RESTORATIVE : DRAINING;
+}
+
 import { formatEnergy, formatHours, formatMoney } from "../lib/format";
 import { usePeopleLoad } from "../lib/peopleLoad";
 import { Loading } from "./Loading";
 import { QueryError } from "./QueryState";
-import { RangeControls } from "./RangeControls";
+import { RangeLabel } from "./RangeLabel";
 
 export function PeopleLoadPanel() {
   const win = useDateRange();
@@ -26,7 +35,7 @@ export function PeopleLoadPanel() {
 
   const rows = data?.rows ?? [];
   const chart = useMemo(
-    () => rows.map((r) => ({ tag: r.tag, value: Number(r.energy), color: r.color })),
+    () => rows.map((r) => ({ tag: r.tag, value: Number(r.energy) })),
     [rows]
   );
 
@@ -34,7 +43,7 @@ export function PeopleLoadPanel() {
     <div className="card" style={{ marginTop: "1rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <h2 style={{ marginTop: 0 }}>Who&apos;s draining you</h2>
-        <RangeControls />
+        <RangeLabel />
       </div>
       <p style={{ color: "var(--muted)", marginTop: "-0.25rem" }}>
         The people-category slice of “Load by tag” above — only “people”-kind tags, ranked by the
@@ -71,7 +80,7 @@ export function PeopleLoadPanel() {
                 <ReferenceLine x={0} stroke="#999" />
                 <Bar dataKey="value" name="energy">
                   {chart.map((d) => (
-                    <Cell key={d.tag} fill={d.value < 0 ? "#2da05a" : d.color || "#d33333"} />
+                    <Cell key={d.tag} fill={energyColor(d.value)} />
                   ))}
                   {/* Signed value label: a non-color cue for draining (+) vs
                       restorative (−), so direction isn't encoded by color alone. */}

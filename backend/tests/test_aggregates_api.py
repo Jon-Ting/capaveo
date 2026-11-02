@@ -58,7 +58,13 @@ def test_every_period_in_the_window_is_returned(auth_client) -> None:
     assert [b["occurrence_count"] for b in buckets] == [0, 0, 1, 0, 0]
     # An empty period has the same shape as a period whose events logged no actuals.
     empty = buckets[0]
-    assert {k: float(v) for k, v in empty["totals"].items()} == {"time": 0, "energy": 0, "money": 0}
+    assert {k: float(v) for k, v in empty["totals"].items()} == {
+        "time": 0,
+        "energy": 0,
+        "money": 0,
+        "energy_draining": 0,
+        "energy_restorative": 0,
+    }
     assert empty["actual"] == {"energy": None, "money": None}
     assert empty["variance"] == {"energy": None, "money": None}
     assert empty["rolling"] is None

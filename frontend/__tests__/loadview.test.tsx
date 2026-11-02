@@ -15,13 +15,13 @@ vi.mock("recharts", async () => {
 const defaultBuckets = [
   {
     period: "2026-02-02",
-    totals: { time: "1.0", energy: "-3", money: "0" },
+    totals: { time: "1.0", energy: "-3", money: "0", energy_draining: "0", energy_restorative: "-3" },
     rolling: { time: "1.0", energy: "-3", money: "0" },
     by_tag: null,
   },
   {
     period: "2026-02-09",
-    totals: { time: "3.5", energy: "5", money: "0" },
+    totals: { time: "3.5", energy: "5", money: "0", energy_draining: "7", energy_restorative: "-2" },
     rolling: { time: "4.5", energy: "2", money: "0" },
     by_tag: null,
   },
@@ -92,6 +92,23 @@ describe("LoadView", () => {
     expect(screen.getByText(/scaled to this view/i)).toBeInTheDocument();
   });
 
+  it("shows total draining and restorative energy next to the net", () => {
+    render(<LoadView />);
+    // Default resource is energy: net 2, drain +7 (0 + 7), recovery -5 (-3 + -2).
+    expect(screen.getByText("net energy")).toBeInTheDocument();
+    expect(screen.getByText(/\+7\.0 drain/)).toBeInTheDocument();
+    expect(screen.getByText(/-5\.0 recovery/)).toBeInTheDocument();
+  });
+
+  it("omits the drain/recovery split for non-energy resources", () => {
+    render(<LoadView />);
+    // Switch resource to time (first select): no net-energy split shown.
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[0], { target: { value: "time" } });
+    expect(screen.queryByText("net energy")).not.toBeInTheDocument();
+    expect(screen.getByText("total time")).toBeInTheDocument();
+  });
+
   it("reports the most draining period as heaviest, not a large restorative one", () => {
     // A strongly restorative week (-8) has the biggest magnitude but is NOT the
     // heaviest — the +5 draining week is. Guards against sign-blind max-by-|value|.
@@ -123,9 +140,9 @@ describe("LoadView", () => {
     render(<LoadView />);
     // Default is off -> null.
     expect(lastRollingWindow).toBeNull();
-    // Selects, in order: range span, resource, per, rolling, scale.
+    // Selects, in order: resource, per, rolling, scale.
     const selects = screen.getAllByRole("combobox");
-    fireEvent.change(selects[3], { target: { value: "7" } });
+    fireEvent.change(selects[2], { target: { value: "7" } });
     expect(lastRollingWindow).toBe(7);
   });
 
@@ -133,9 +150,9 @@ describe("LoadView", () => {
     render(<LoadView />);
     // Default legend is relative.
     expect(screen.getByText(/scaled to this view/i)).toBeInTheDocument();
-    // Selects, in order: range span, resource, per, rolling, scale.
+    // Selects, in order: resource, per, rolling, scale.
     const selects = screen.getAllByRole("combobox");
-    fireEvent.change(selects[4], { target: { value: "absolute" } });
+    fireEvent.change(selects[3], { target: { value: "absolute" } });
     // No budget mocked -> absolute falls back to view max, with a clear note.
     expect(screen.getByText(/no budget set/i)).toBeInTheDocument();
   });
@@ -257,14 +274,14 @@ describe("LoadView", () => {
 
   it("labels the rolling window in the current granularity's units", () => {
     render(<LoadView />);
-    // Selects, in order: range span, resource, per, rolling, scale.
+    // Selects, in order: resource, per, rolling, scale.
     const selects = screen.getAllByRole("combobox");
     // Turn rolling on (3) at the default weekly granularity.
-    fireEvent.change(selects[3], { target: { value: "3" } });
+    fireEvent.change(selects[2], { target: { value: "3" } });
     expect(screen.getByText(/rolling average over the last 3 weeks/i)).toBeInTheDocument();
 
     // Switching granularity to month re-labels the same window.
-    fireEvent.change(selects[2], { target: { value: "month" } });
+    fireEvent.change(selects[1], { target: { value: "month" } });
     expect(screen.getByText(/rolling average over the last 3 months/i)).toBeInTheDocument();
   });
 
@@ -295,8 +312,8 @@ describe("LoadView", () => {
       },
     ];
     render(<LoadView />);
-    // Selects, in order: range span, resource, per, rolling, scale.
-    const rolling = screen.getAllByRole("combobox")[3];
+    // Selects, in order: resource, per, rolling, scale.
+    const rolling = screen.getAllByRole("combobox")[2];
     fireEvent.change(rolling, { target: { value: "3" } });
 
     expect(
@@ -322,25 +339,20 @@ describe("LoadView", () => {
     ]);
   });
 
-  it("navigates the shared range and refetches with the new window", () => {
+  it("fetches the shared window and shows which dates it covers", () => {
     render(
       <DateRangeProvider>
         <LoadView />
       </DateRangeProvider>
     );
-    const initialStart = lastStart;
-    const initialEnd = lastEnd;
-    expect(initialStart).not.toBeNull();
-
-    // Advancing the range re-runs the aggregates hook with a later, non-overlapping window.
-    fireEvent.click(screen.getByRole("button", { name: /next range/i }));
-    expect(lastStart).not.toBe(initialStart);
-    expect(new Date(lastStart!).getTime()).toBeGreaterThan(new Date(initialStart!).getTime());
-    expect(new Date(lastStart!).getTime()).toBeGreaterThanOrEqual(new Date(initialEnd!).getTime());
-
-    // Going back returns to the original window.
-    fireEvent.click(screen.getByRole("button", { name: /previous range/i }));
-    expect(lastStart).toBe(initialStart);
-    expect(lastEnd).toBe(initialEnd);
+    // With no provider override the default window is the current month, so the
+    // panel both fetches it and labels it. The label reads the inclusive span.
+    expect(lastStart).not.toBeNull();
+    const start = new Date(lastStart!);
+    expect(start.getDate()).toBe(1); // first of the month
+    // The panel header shows the covered dates (e.g. "1 Oct – 31 Oct 2026").
+    expect(
+      screen.getByText((_t, el) => el?.className === "range-label")
+    ).toHaveTextContent(/\d+ \w+ \u2013 \d+ \w+ \d{4}/);
   });
 });

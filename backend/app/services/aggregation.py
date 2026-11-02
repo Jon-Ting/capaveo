@@ -151,7 +151,15 @@ def time_by_period(occ: OccurrenceOut, granularity: Granularity, tz: str) -> dic
 
 
 def _empty_totals() -> dict[str, Decimal]:
-    return {"time": Decimal("0"), "energy": Decimal("0"), "money": Decimal("0")}
+    # energy_draining/energy_restorative split the signed energy net into its two
+    # components (positive and negative occurrences); see ResourceTotals.
+    return {
+        "time": Decimal("0"),
+        "energy": Decimal("0"),
+        "money": Decimal("0"),
+        "energy_draining": Decimal("0"),
+        "energy_restorative": Decimal("0"),
+    }
 
 
 def _empty_actuals() -> dict[str, Decimal | None]:
@@ -185,6 +193,14 @@ class _Accumulator:
             if key not in ACTUAL_RESOURCE_KEYS:
                 continue
             self.totals[key] += cost.estimated_amount
+            if key == "energy":
+                # Split the signed net per occurrence: a draining (positive) cost adds
+                # to energy_draining, a restorative (negative) one to energy_restorative
+                # (kept negative), so the two always sum back to the net energy.
+                if cost.estimated_amount >= 0:
+                    self.totals["energy_draining"] += cost.estimated_amount
+                else:
+                    self.totals["energy_restorative"] += cost.estimated_amount
             if cost.actual_amount is not None:
                 self.actuals[key] = cost.actual_amount + (self.actuals[key] or Decimal("0"))
                 # Only an occurrence with an actual can miss its estimate.

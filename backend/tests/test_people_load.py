@@ -31,17 +31,17 @@ def test_people_load_requires_auth(client) -> None:
 def test_ranks_people_tags_by_energy_magnitude(auth_client) -> None:
     boss = _tag(auth_client, "Boss")
     family = _tag(auth_client, "Family")
-    # Boss: 3 energy; Family: 8 energy -> Family ranks first.
+    # Boss: 3 energy; Family: 5 energy (scale max) -> Family ranks first.
     _mk_event(
         auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "3", tag_ids=[boss]
     )
     _mk_event(
-        auth_client, "2026-01-06T09:00:00+00:00", "2026-01-06T11:00:00+00:00", "8", tag_ids=[family]
+        auth_client, "2026-01-06T09:00:00+00:00", "2026-01-06T11:00:00+00:00", "5", tag_ids=[family]
     )
 
     rows = auth_client.get("/aggregates/people-load", params=WINDOW).json()["rows"]
     assert [r["tag"] for r in rows] == ["Family", "Boss"]
-    assert float(rows[0]["energy"]) == 8.0
+    assert float(rows[0]["energy"]) == 5.0
     assert float(rows[0]["time"]) == 2.0
     assert rows[0]["occurrences"] == 1
 
@@ -75,15 +75,15 @@ def test_multi_tag_occurrence_contributes_to_each_people_tag(auth_client) -> Non
         auth_client,
         "2026-01-05T09:00:00+00:00",
         "2026-01-05T10:00:00+00:00",
-        "6",
+        "5",
         tag_ids=[boss, family],
     )
     rows = {
         r["tag"]: r
         for r in auth_client.get("/aggregates/people-load", params=WINDOW).json()["rows"]
     }
-    assert float(rows["Boss"]["energy"]) == 6.0
-    assert float(rows["Family"]["energy"]) == 6.0
+    assert float(rows["Boss"]["energy"]) == 5.0
+    assert float(rows["Family"]["energy"]) == 5.0
 
 
 def test_recurring_counted_per_occurrence(auth_client) -> None:
@@ -106,7 +106,7 @@ def test_recurring_counted_per_occurrence(auth_client) -> None:
 def test_date_range_filters(auth_client) -> None:
     boss = _tag(auth_client, "Boss")
     _mk_event(
-        auth_client, "2026-03-05T09:00:00+00:00", "2026-03-05T10:00:00+00:00", "9", tag_ids=[boss]
+        auth_client, "2026-03-05T09:00:00+00:00", "2026-03-05T10:00:00+00:00", "4", tag_ids=[boss]
     )  # outside the Jan window
     assert auth_client.get("/aggregates/people-load", params=WINDOW).json()["rows"] == []
 

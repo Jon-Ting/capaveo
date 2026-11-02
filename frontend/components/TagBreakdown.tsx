@@ -8,6 +8,7 @@ import { formatEnergy, formatHours, formatMoney } from "../lib/format";
 import { rollupByTag } from "../lib/tagbreakdown";
 import { Loading } from "./Loading";
 import { QueryError } from "./QueryState";
+import { RangeLabel } from "./RangeLabel";
 
 const GRANULARITY: Granularity = "week"; // window totals don't depend on bucketing
 
@@ -23,7 +24,10 @@ export function TagBreakdown() {
 
   return (
     <div className="card" style={{ marginTop: "1rem" }}>
-      <h2 style={{ marginTop: 0 }}>Load by tag</h2>
+      <div className="load-header">
+        <h2 style={{ marginTop: 0 }}>Load by tag</h2>
+        <RangeLabel />
+      </div>
       <p style={{ color: "var(--muted)", marginTop: "-0.5rem" }}>
         The full picture: where your time, energy, and money go across every tag. The
         “Who&apos;s draining you” panel below zooms into just the people-category slice of this

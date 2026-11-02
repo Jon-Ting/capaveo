@@ -140,8 +140,9 @@ def test_api_rolling_average_counts_every_day(auth_client) -> None:
 
 def test_api_rolling_average_uses_the_weeks_before_the_window(sydney_client) -> None:
     """The first averages use real history rather than zeros; history isn't returned."""
-    # Weekly energy for a Sydney user: 6 (week of 19 Oct), 3 (26 Oct), 0 (2 Nov), 9 (9 Nov).
-    for day, energy in [("2026-10-21", "6"), ("2026-10-27", "3"), ("2026-11-10", "9")]:
+    # Weekly energy for a Sydney user on the -5..+5 scale: 3 (week of 19 Oct), 3 (26 Oct),
+    # 0 (2 Nov), 3 (9 Nov).
+    for day, energy in [("2026-10-21", "3"), ("2026-10-27", "3"), ("2026-11-10", "3")]:
         _mk_event(sydney_client, f"{day}T09:00:00+11:00", f"{day}T10:00:00+11:00", energy)
     buckets = _get(
         sydney_client,
@@ -158,15 +159,15 @@ def test_api_rolling_average_uses_the_weeks_before_the_window(sydney_client) -> 
         "2026-11-16",
         "2026-11-23",
     ]
-    assert [float(b["totals"]["energy"]) for b in buckets] == [0, 9, 0, 0]
-    assert [Decimal(b["rolling"]["energy"]) for b in buckets] == _decimals(3, 4, 3, 3)
+    assert [float(b["totals"]["energy"]) for b in buckets] == [0, 3, 0, 0]
+    assert [Decimal(b["rolling"]["energy"]) for b in buckets] == _decimals(2, 2, 1, 1)
 
 
 def test_api_rolling_history_crosses_a_dst_change(sydney_client) -> None:
     """Sydney's DST starts Sun 4 Oct 2026. Late that Sunday is the history week of 28 Sep;
     early on Monday 5 Oct is the window's first week."""
     _mk_event(sydney_client, "2026-10-04T23:30:00+11:00", "2026-10-04T23:45:00+11:00", "3")
-    _mk_event(sydney_client, "2026-10-05T00:30:00+11:00", "2026-10-05T00:45:00+11:00", "6")
+    _mk_event(sydney_client, "2026-10-05T00:30:00+11:00", "2026-10-05T00:45:00+11:00", "3")
     buckets = _get(
         sydney_client,
         {
@@ -177,15 +178,16 @@ def test_api_rolling_history_crosses_a_dst_change(sydney_client) -> None:
         },
     )
     assert [b["period"] for b in buckets] == ["2026-10-05", "2026-10-12", "2026-10-19"]
-    assert [float(b["totals"]["energy"]) for b in buckets] == [6, 0, 0]
+    assert [float(b["totals"]["energy"]) for b in buckets] == [3, 0, 0]
     # The weeks of 21 Sep (0) and 28 Sep (3) are the history of the first average.
-    assert [Decimal(b["rolling"]["energy"]) for b in buckets] == _decimals(3, 3, 2)
+    assert [Decimal(b["rolling"]["energy"]) for b in buckets] == _decimals(2, 2, 1)
 
 
 def test_api_rolling_counts_only_the_window_part_of_a_cut_week(auth_client) -> None:
     """From a Thursday, Monday's event is outside both the first week's bar and its average."""
-    _mk_event(auth_client, "2025-12-30T09:00:00+00:00", "2025-12-30T10:00:00+00:00", "6")
-    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "30")
+    _mk_event(auth_client, "2025-12-30T09:00:00+00:00", "2025-12-30T10:00:00+00:00", "3")
+    # A Monday event outside the window; large-ish but still on the -5..+5 scale.
+    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "5")
     _mk_event(auth_client, "2026-01-09T09:00:00+00:00", "2026-01-09T10:00:00+00:00", "3")
     buckets = _get(
         auth_client,
@@ -198,14 +200,14 @@ def test_api_rolling_counts_only_the_window_part_of_a_cut_week(auth_client) -> N
     )
     assert [b["period"] for b in buckets] == ["2026-01-05", "2026-01-12", "2026-01-19"]
     assert [float(b["totals"]["energy"]) for b in buckets] == [3, 0, 0]
-    # History week of 29 Dec (6), then 3, 0, 0.
-    assert [Decimal(b["rolling"]["energy"]) for b in buckets] == _decimals("4.5", "1.5", 0)
+    # History week of 29 Dec (3), then 3, 0, 0.
+    assert [Decimal(b["rolling"]["energy"]) for b in buckets] == _decimals(3, "1.5", 0)
 
 
 def test_api_rolling_ignores_other_users_events(client) -> None:
     register_and_login(client, "other@example.com")
-    _mk_event(client, "2025-12-30T09:00:00+00:00", "2025-12-30T10:00:00+00:00", "8")  # history
-    _mk_event(client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "8")
+    _mk_event(client, "2025-12-30T09:00:00+00:00", "2025-12-30T10:00:00+00:00", "4")  # history
+    _mk_event(client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "4")
     register_and_login(client, "owner@example.com")
     buckets = _get(client, {**WINDOW, "granularity": "day", "rolling_window": 7})
     assert {Decimal(b["rolling"]["energy"]) for b in buckets} == {Decimal(0)}
@@ -213,7 +215,7 @@ def test_api_rolling_ignores_other_users_events(client) -> None:
 
 def test_api_longest_rolling_window_reaches_far_back(auth_client) -> None:
     """365 yearly periods means 364 years of history before 2026."""
-    _mk_event(auth_client, "2026-03-02T09:00:00+00:00", "2026-03-02T10:00:00+00:00", "73")
+    _mk_event(auth_client, "2026-03-02T09:00:00+00:00", "2026-03-02T10:00:00+00:00", "5")
     params = {
         "start": "2026-01-01T00:00:00+00:00",
         "end": "2027-01-01T00:00:00+00:00",
@@ -221,7 +223,8 @@ def test_api_longest_rolling_window_reaches_far_back(auth_client) -> None:
         "rolling_window": 365,
     }
     [bucket] = _get(auth_client, params)
-    assert Decimal(bucket["rolling"]["energy"]) == Decimal("0.2")  # 73 / 365
+    # The single 5-energy year averaged over the full 365-period window.
+    assert Decimal(bucket["rolling"]["energy"]) == Decimal("5") / Decimal("365")
 
 
 def test_api_rolling_history_before_year_one_rejected(auth_client) -> None:

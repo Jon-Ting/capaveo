@@ -32,7 +32,7 @@ import {
 import type { AggregateBucket, ResourceKey } from "../lib/types";
 import { Loading } from "./Loading";
 import { QueryError } from "./QueryState";
-import { RangeControls } from "./RangeControls";
+import { RangeLabel } from "./RangeLabel";
 
 const RESOURCES: ResourceKey[] = ["time", "energy", "money"];
 
@@ -147,6 +147,15 @@ export function LoadView() {
   const zeroNote = `${units} without events count as zero`;
 
   const total = chartData.reduce((s, r) => s + r.value, 0);
+  // Energy is signed: alongside the net, show the window's total draining (sum of
+  // positive occurrences) and total restorative (sum of negative). Time/money have
+  // no such split, so this only shows for energy.
+  const energyDrain =
+    resource === "energy" ? rows.reduce((s, b) => s + Number(b.totals.energy_draining ?? 0), 0) : 0;
+  const energyRecovery =
+    resource === "energy"
+      ? rows.reduce((s, b) => s + Number(b.totals.energy_restorative ?? 0), 0)
+      : 0;
   // "Heaviest" means the most demanding/draining period, so pick the largest
   // actual load (max by value), not by magnitude. For signed energy that's the
   // most positive (draining) bucket — a strongly negative (restorative) period
@@ -160,9 +169,11 @@ export function LoadView() {
   return (
     <div className="card" style={{ marginTop: "1rem" }}>
       <div className="load-header">
-        <h2 style={{ margin: 0 }}>Resource load</h2>
+        <div>
+          <h2 style={{ margin: 0 }}>Resource load</h2>
+          <RangeLabel />
+        </div>
         <div className="load-controls">
-          <RangeControls />
           <label className="inline-label">
             Resource
             <select
@@ -227,7 +238,20 @@ export function LoadView() {
           <div className="totals-row">
             <div>
               <div className="totals-num">{formatResource(resource, total)}</div>
-              <div className="totals-label">total {resource}</div>
+              <div className="totals-label">
+                {resource === "energy" ? "net energy" : `total ${resource}`}
+              </div>
+              {resource === "energy" && (
+                <div className="totals-split" title="Draining and restorative energy that make up the net.">
+                  <span style={{ color: "var(--danger, #d33333)" }}>
+                    {formatEnergy(energyDrain, { signed: true })} drain
+                  </span>
+                  {" / "}
+                  <span style={{ color: "#2da05a" }}>
+                    {formatEnergy(energyRecovery)} recovery
+                  </span>
+                </div>
+              )}
             </div>
             <div>
               <div className="totals-num">{formatResource(resource, peak.value)}</div>

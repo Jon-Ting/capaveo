@@ -143,8 +143,9 @@ def test_global_breach_flagged(auth_client) -> None:
         "/budgets",
         json={"resource_key": "energy", "granularity": "month", "limit_amount": "5"},
     )
-    # 8 energy in January -> over the 5 limit.
-    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "8")
+    # 8 energy in January (two events on the -5..+5 scale) -> over the 5 limit.
+    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "4")
+    _mk_event(auth_client, "2026-01-06T09:00:00+00:00", "2026-01-06T10:00:00+00:00", "4")
     resp = auth_client.get(
         "/aggregates",
         params={**WINDOW, "granularity": "month", "include_breaches": "true"},
@@ -164,7 +165,7 @@ def test_no_breach_when_under_limit(auth_client) -> None:
         "/budgets",
         json={"resource_key": "energy", "granularity": "month", "limit_amount": "100"},
     )
-    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "8")
+    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "4")
     resp = auth_client.get(
         "/aggregates",
         params={**WINDOW, "granularity": "month", "include_breaches": "true"},
@@ -177,7 +178,7 @@ def test_breaches_absent_without_flag(auth_client) -> None:
         "/budgets",
         json={"resource_key": "energy", "granularity": "month", "limit_amount": "5"},
     )
-    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "8")
+    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "4")
     resp = auth_client.get("/aggregates", params={**WINDOW, "granularity": "month"})
     assert resp.json()[0]["breaches"] is None
 
@@ -193,9 +194,9 @@ def test_tag_scoped_breach(auth_client) -> None:
             "tag_id": fam,
         },
     )
-    # Family event: 5 energy (over 3). Untagged event: 10 energy (no family budget).
+    # Family event: 5 energy (over 3). Untagged event: 4 energy (no family budget).
     _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "5", [fam])
-    _mk_event(auth_client, "2026-01-06T09:00:00+00:00", "2026-01-06T10:00:00+00:00", "10")
+    _mk_event(auth_client, "2026-01-06T09:00:00+00:00", "2026-01-06T10:00:00+00:00", "4")
     resp = auth_client.get(
         "/aggregates",
         params={**WINDOW, "granularity": "month", "include_breaches": "true"},
@@ -215,7 +216,7 @@ def test_granularity_mismatch_no_breach(auth_client) -> None:
         "/budgets",
         json={"resource_key": "energy", "granularity": "week", "limit_amount": "1"},
     )
-    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "8")
+    _mk_event(auth_client, "2026-01-05T09:00:00+00:00", "2026-01-05T10:00:00+00:00", "4")
     resp = auth_client.get(
         "/aggregates",
         params={**WINDOW, "granularity": "month", "include_breaches": "true"},
