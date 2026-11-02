@@ -1,5 +1,6 @@
 """Forward capacity forecast built from scheduled events and existing budgets."""
 
+import calendar
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -31,6 +32,14 @@ _RESOURCE_KEYS: tuple[ForecastResourceKey, ...] = ("time", "energy", "money")
 _NEAR_BUDGET_RATIO = Decimal("0.8")
 _HEAVY_BASELINE_RATIO = Decimal("1.2")
 _ZERO = Decimal("0")
+_DAYS_PER_WEEK = Decimal("7")
+# Complete past periods (since the user's first event) needed before a baseline
+# is trustworthy. Below this the forecast shows a neutral "building" state rather
+# than comparing against a thin, misleading average.
+_MIN_BASELINE_PERIODS = 4
+# How many complete past periods the baseline averages over, independent of how
+# many future periods the client asked for.
+_BASELINE_LOOKBACK = 8
 
 
 def _utc_now() -> datetime:
@@ -45,15 +54,26 @@ def build_forecast_summary(
     periods: int,
     *,
     tz: str,
+    sustainable_weekly_energy: Decimal | None = None,
     now: datetime | None = None,
 ) -> ForecastSummary:
-    """Project the next full local periods in zone `tz` against budgets or recent history."""
+    """Project the current and upcoming local periods in zone `tz` against budgets or history.
+
+    The window starts with the *current* period (so "today"/"this week" appear), counting
+    only load scheduled from `now` onward in it. The baseline is the mean of complete past
+    periods, and only once at least `_MIN_BASELINE_PERIODS` such periods exist since the
+    user's first event; until then non-budget signals read as a neutral "building" state.
+
+    Energy precedence when assessing a period: an energy budget wins; failing that, the
+    user's `sustainable_weekly_energy` target (scaled to the period length — ÷7 per day,
+    ×days-in-month per month) if set; failing that, the recent-average baseline.
+    """
     as_of = as_utc(now or _utc_now())
-    forecast_start = _next_period_start(as_of, granularity, tz)
+    forecast_start = period_start(as_of, granularity, tz)
     forecast_starts = _period_starts(forecast_start, granularity, periods + 1, tz)
     forecast_end = forecast_starts[-1]
-    history_start = shift_period(forecast_start, granularity, -periods, tz)
-    history_starts = _period_starts(history_start, granularity, periods, tz)
+    history_start = shift_period(forecast_start, granularity, -_BASELINE_LOOKBACK, tz)
+    history_starts = _period_starts(history_start, granularity, _BASELINE_LOOKBACK, tz)
 
     events = list_events(db, user_id)
     occurrences = expand_event_occurrences(db, events, history_start, forecast_end)
@@ -64,11 +84,14 @@ def build_forecast_summary(
         for occurrence in occurrences
         if history_start <= as_utc(occurrence.start_at) < forecast_end
     ]
+    # Complete past periods feed the baseline. The current period is projected, but
+    # its load is counted only from `now` on, so earlier-today/earlier-this-week
+    # events that have already happened don't inflate the forecast.
     historic_occurrences = [
         occurrence for occurrence in occurrences if as_utc(occurrence.start_at) < forecast_start
     ]
     future_occurrences = [
-        occurrence for occurrence in occurrences if as_utc(occurrence.start_at) >= forecast_start
+        occurrence for occurrence in occurrences if as_utc(occurrence.start_at) >= as_of
     ]
 
     budgets = list(list_budgets(db, user_id))
@@ -88,7 +111,12 @@ def build_forecast_summary(
         tz,
         include_tags=need_tags,
     )
-    baseline = _baseline(historic_buckets)
+    history_periods = _complete_history_periods(events, forecast_start, granularity, tz)
+    baseline = (
+        _baseline(historic_buckets, history_periods)
+        if history_periods >= _MIN_BASELINE_PERIODS
+        else None
+    )
 
     key_map = resource_key_map(db)
     breaches_by_period: dict[str, list[BreachMarker]] = defaultdict(list)
@@ -104,7 +132,15 @@ def build_forecast_summary(
             ForecastPeriod(
                 period=bucket.period,
                 totals=bucket.totals,
-                assessments=_assess(bucket, applicable_budgets, key_map, baseline),
+                assessments=_assess(
+                    bucket,
+                    applicable_budgets,
+                    key_map,
+                    baseline,
+                    sustainable_energy=_scaled_sustainable_energy(
+                        sustainable_weekly_energy, granularity, bucket.period
+                    ),
+                ),
                 breaches=breaches_by_period[bucket.period],
             )
             for bucket in future_buckets
@@ -112,10 +148,39 @@ def build_forecast_summary(
     )
 
 
-def _next_period_start(now: datetime, granularity: ForecastGranularity, tz: str) -> datetime:
-    """Return the next full local period's start, keeping `now` when it is exactly on one."""
-    start = period_start(now, granularity, tz)
-    return start if now == start else shift_period(start, granularity, 1, tz)
+def _scaled_sustainable_energy(
+    weekly: Decimal | None, granularity: ForecastGranularity, period: str
+) -> Decimal | None:
+    """Scale a weekly sustainable energy target to one period, or None if unset.
+
+    Weekly granularity uses the level as-is; a day gets a seventh of it; a month gets it
+    multiplied by that calendar month's day count, so the weekly rate is preserved.
+    """
+    if weekly is None:
+        return None
+    if granularity == "week":
+        return weekly
+    if granularity == "day":
+        return weekly / _DAYS_PER_WEEK
+    year, month = (int(part) for part in period.split("-"))
+    days_in_month = Decimal(calendar.monthrange(year, month)[1])
+    return weekly * days_in_month / _DAYS_PER_WEEK
+
+
+def _complete_history_periods(
+    events: Sequence, forecast_start: datetime, granularity: ForecastGranularity, tz: str
+) -> int:
+    """Count complete past local periods between the user's first event and the current one."""
+    first_start = min((as_utc(event.start_at) for event in events), default=None)
+    if first_start is None or first_start >= forecast_start:
+        return 0
+    first_period = period_start(first_start, granularity, tz)
+    count = 0
+    cursor = first_period
+    while cursor < forecast_start:
+        count += 1
+        cursor = shift_period(cursor, granularity, 1, tz)
+    return count
 
 
 def _period_starts(
@@ -159,21 +224,20 @@ def _zero_totals() -> ResourceTotals:
     return ResourceTotals(time=_ZERO, energy=_ZERO, money=_ZERO)
 
 
-def _baseline(buckets: list[AggregateBucket]) -> ResourceTotals | None:
-    """Average densified historic periods, or None when the entire history is empty."""
-    if not buckets or not any(_has_load(bucket.totals) for bucket in buckets):
-        return None
-    count = Decimal(len(buckets))
+def _baseline(buckets: list[AggregateBucket], history_periods: int) -> ResourceTotals:
+    """Average the complete past periods since the first event (empty ones count as zero).
+
+    Only the trailing `history_periods` densified buckets — those at or after the first
+    event's period — are averaged, so a short history isn't diluted by empty periods
+    before the user started (the cause of every week reading "heavy").
+    """
+    window = buckets[-history_periods:] if history_periods else buckets
+    count = Decimal(len(window) or 1)
     return ResourceTotals(
-        time=sum((bucket.totals.time for bucket in buckets), _ZERO) / count,
-        energy=sum((bucket.totals.energy for bucket in buckets), _ZERO) / count,
-        money=sum((bucket.totals.money for bucket in buckets), _ZERO) / count,
+        time=sum((bucket.totals.time for bucket in window), _ZERO) / count,
+        energy=sum((bucket.totals.energy for bucket in window), _ZERO) / count,
+        money=sum((bucket.totals.money for bucket in window), _ZERO) / count,
     )
-
-
-def _has_load(totals: ResourceTotals) -> bool:
-    """Tell whether any resource has non-zero scheduled load."""
-    return any(_amount(totals, key) != _ZERO for key in _RESOURCE_KEYS)
 
 
 def _assess(
@@ -181,6 +245,8 @@ def _assess(
     budgets: Sequence[Budget],
     key_map: dict[int, str],
     baseline: ResourceTotals | None,
+    *,
+    sustainable_energy: Decimal | None = None,
 ) -> list[ForecastAssessment]:
     """Build global baseline/budget signals plus present tag-budget signals for one period."""
     global_budgets: dict[ForecastResourceKey, Budget] = {}
@@ -202,6 +268,9 @@ def _assess(
             assessments.append(
                 _budget_assessment(resource_key, amount, budget.limit_amount, tag=None)
             )
+        elif resource_key == "energy" and sustainable_energy is not None:
+            # No energy budget, but the user set a sustainable level: compare against it.
+            assessments.append(_sustainable_assessment(amount, sustainable_energy))
         else:
             assessments.append(_baseline_assessment(resource_key, amount, baseline))
 
@@ -260,15 +329,38 @@ def _budget_status(
     return "within"
 
 
+def _sustainable_assessment(amount: Decimal, anchor: Decimal) -> ForecastAssessment:
+    """Classify scheduled energy against the user's sustainable level (scaled to the period).
+
+    Restorative (negative) energy stays restorative; otherwise the load reads "heavy" once
+    it reaches the target, and "manageable" below it. A zero target treats any load as heavy.
+    """
+    if amount < _ZERO:
+        status: ForecastStatus = "restorative"
+    elif anchor <= _ZERO:
+        status = "heavy" if amount > _ZERO else "manageable"
+    else:
+        status = "heavy" if amount >= anchor else "manageable"
+    return ForecastAssessment(
+        resource_key="energy",
+        status=status,
+        basis="sustainable",
+        amount=amount,
+        anchor=anchor,
+    )
+
+
 def _baseline_assessment(
     resource_key: ForecastResourceKey, amount: Decimal, baseline: ResourceTotals | None
 ) -> ForecastAssessment:
     """Classify one amount against the recent mean when no global budget exists."""
     if baseline is None:
+        # Not enough complete past periods yet: show a neutral "building the baseline"
+        # signal rather than an alarming one, while still honouring restorative energy.
         return ForecastAssessment(
             resource_key=resource_key,
-            status="restorative" if resource_key == "energy" and amount < _ZERO else "unavailable",
-            basis="unavailable",
+            status="restorative" if resource_key == "energy" and amount < _ZERO else "building",
+            basis="building",
             amount=amount,
         )
 

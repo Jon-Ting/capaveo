@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { formatEnergy, formatHours, formatMoney } from "../lib/format";
+import {
+  formatEnergy,
+  formatHours,
+  formatMoney,
+  setMoneyCurrency,
+  trimDecimal,
+} from "../lib/format";
 
 describe("formatMoney", () => {
   it("renders USD currency with symbol and 2 decimals", () => {
@@ -22,6 +28,29 @@ describe("formatMoney", () => {
     expect(formatMoney(0)).toBe("$0.00");
     expect(formatMoney(-0)).toBe("$0.00"); // no "-$0.00"
     expect(formatMoney(-12.5)).toBe("-$12.50");
+  });
+});
+
+describe("setMoneyCurrency", () => {
+  // Leave the formatter back on USD so the other suites keep their $ assertions.
+  afterEach(() => setMoneyCurrency("USD"));
+
+  it("formats in the chosen currency", () => {
+    setMoneyCurrency("EUR");
+    expect(formatMoney(5)).toContain("€");
+    setMoneyCurrency("AUD");
+    expect(formatMoney(5)).toContain("A$");
+  });
+
+  it("shows the raw code for an unknown-but-valid currency", () => {
+    setMoneyCurrency("ZZZ");
+    expect(formatMoney(5)).toContain("ZZZ");
+  });
+
+  it("falls back to USD on a malformed code rather than throwing", () => {
+    // Intl throws only on a wrong-length/non-letter code (it uppercases "aud" etc.).
+    setMoneyCurrency("TOOLONG");
+    expect(formatMoney(5)).toBe("$5.00");
   });
 });
 
@@ -47,6 +76,25 @@ describe("formatEnergy", () => {
   it("adds thousands separators and rounds", () => {
     expect(formatEnergy(1234.56)).toBe("1,234.6");
     expect(formatEnergy(1234.56, { signed: true })).toBe("+1,234.6");
+  });
+});
+
+describe("trimDecimal", () => {
+  it("drops trailing zeros from a whole-number decimal", () => {
+    expect(trimDecimal("2.00")).toBe("2");
+    expect(trimDecimal("5.00")).toBe("5");
+    expect(trimDecimal("-3.00")).toBe("-3");
+  });
+
+  it("keeps meaningful decimals", () => {
+    expect(trimDecimal("5.50")).toBe("5.5");
+    expect(trimDecimal("-2.25")).toBe("-2.25");
+  });
+
+  it("leaves empty and non-numeric strings untouched", () => {
+    expect(trimDecimal("")).toBe("");
+    expect(trimDecimal("  ")).toBe("  ");
+    expect(trimDecimal("abc")).toBe("abc");
   });
 });
 

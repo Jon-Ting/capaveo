@@ -7,6 +7,10 @@ export interface User {
   email: string;
   // IANA zone for the user's days, weeks, months, budgets and forecast.
   timezone: string;
+  // ISO 4217 code money is displayed in (e.g. "USD", "AUD", "EUR").
+  currency: string;
+  // Optional sustainable weekly energy target; null means none (forecast uses the baseline).
+  sustainable_weekly_energy: string | null;
 }
 
 export interface Tag {
@@ -14,6 +18,9 @@ export interface Tag {
   name: string;
   color: string;
   kind: string | null;
+  // Optional per-tag default costs, seeded onto new events that tag it (null = none).
+  default_energy: string | null;
+  default_money: string | null;
 }
 
 // An event's estimate for one resource, shared by all its occurrences.
@@ -64,6 +71,12 @@ export interface ResourceTotals {
   time: string;
   energy: string;
   money: string;
+  // Signed energy split into its two components: draining (sum of positive
+  // occurrences) and restorative (sum of negative, kept negative). Together they
+  // sum to the net `energy`. Optional only so older/partial fixtures stay valid;
+  // the backend always sends both.
+  energy_draining?: string;
+  energy_restorative?: string;
 }
 
 // Logged-actual totals; a resource is null when no actual was logged (absent, not zero).
@@ -134,8 +147,8 @@ export type ForecastStatus =
   | "manageable"
   | "heavy"
   | "restorative"
-  | "unavailable";
-export type ForecastBasis = "budget" | "baseline" | "unavailable";
+  | "building";
+export type ForecastBasis = "budget" | "sustainable" | "baseline" | "building";
 
 export interface ForecastAssessment {
   resource_key: ResourceKey;
@@ -169,6 +182,8 @@ export interface CalendarConnection {
   provider: string;
   external_account: string;
   calendar_id: string;
+  // Set when the user disconnected but kept their imported events; null means connected.
+  disconnected_at: string | null;
   last_synced_at: string | null;
   last_sync_status: SyncStatus | null;
   last_sync_error: string | null;
@@ -191,4 +206,9 @@ export interface DirectionSummary {
 export interface SyncSummary {
   inbound: DirectionSummary;
   outbound: DirectionSummary;
+}
+
+// Non-secret sync capability flags. Only reports whether a provider is configured.
+export interface SyncConfig {
+  google_configured: boolean;
 }

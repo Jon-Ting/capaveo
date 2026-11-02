@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { formatEnergy, formatHours, formatMoney } from "../lib/format";
 import { useForecastSummary } from "../lib/forecast";
+import { formatPeriod } from "../lib/period";
 import type {
   ForecastAssessment,
   ForecastGranularity,
@@ -28,7 +29,7 @@ const STATUS_RANK: Record<ForecastStatus, number> = {
   over: 6,
   near: 5,
   heavy: 4,
-  unavailable: 3,
+  building: 3,
   within: 2,
   manageable: 2,
   restorative: 1,
@@ -37,10 +38,20 @@ const STATUS_COLOR: Record<ForecastStatus, string> = {
   over: "var(--danger)",
   near: "#c66a1f",
   heavy: "#c66a1f",
-  unavailable: "var(--muted)",
+  building: "var(--muted)",
   within: "var(--accent)",
   manageable: "var(--accent)",
   restorative: "#2da05a",
+};
+// Status words shown to the user. "building" can't be read as "no time left".
+const STATUS_LABELS: Record<ForecastStatus, string> = {
+  over: "over",
+  near: "near",
+  heavy: "heavy",
+  building: "building baseline",
+  within: "within",
+  manageable: "manageable",
+  restorative: "restorative",
 };
 
 function hasScheduledLoad(periods: ForecastPeriod[]): boolean {
@@ -58,7 +69,7 @@ function drivingAssessment(period: ForecastPeriod): ForecastAssessment {
 
 function assessmentLabel(assessment: ForecastAssessment): string {
   const tag = assessment.tag ? ` (${assessment.tag})` : "";
-  return `${RESOURCE_LABELS[assessment.resource_key]} ${assessment.status}${tag}`;
+  return `${RESOURCE_LABELS[assessment.resource_key]} ${STATUS_LABELS[assessment.status]}${tag}`;
 }
 
 // Format a resource value with the right units (time -> hours, money ->
@@ -69,9 +80,18 @@ function formatResource(resource: ResourceKey, value: number): string {
   return formatEnergy(value);
 }
 
+const ANCHOR_PREFIX: Record<ForecastAssessment["basis"], string> = {
+  budget: "Budget",
+  sustainable: "Sustainable",
+  baseline: "Recent average",
+  building: "Recent average",
+};
+
 function anchorLabel(assessment: ForecastAssessment): string {
-  if (assessment.anchor === null) return "No recent scheduled baseline yet.";
-  const prefix = assessment.basis === "budget" ? "Budget" : "Recent average";
+  if (assessment.basis === "building" || assessment.anchor === null) {
+    return "Building your baseline — a few more periods of history needed.";
+  }
+  const prefix = ANCHOR_PREFIX[assessment.basis];
   return `${prefix}: ${formatResource(assessment.resource_key, Number(assessment.anchor))}`;
 }
 
@@ -151,7 +171,9 @@ export function ForecastSummaryPanel() {
                 <button
                   key={period.period}
                   type="button"
-                  aria-label={`${period.period}: ${assessmentLabel(driving)}`}
+                  aria-label={`${formatPeriod(period.period, granularity)}: ${assessmentLabel(
+                    driving
+                  )}`}
                   aria-pressed={selectedTile}
                   onClick={() => setSelectedPeriod(period.period)}
                   style={{
@@ -163,7 +185,9 @@ export function ForecastSummaryPanel() {
                     textAlign: "left",
                   }}
                 >
-                  <strong style={{ display: "block" }}>{period.period}</strong>
+                  <strong style={{ display: "block" }}>
+                    {formatPeriod(period.period, granularity)}
+                  </strong>
                   <span style={{ fontSize: "0.78rem" }}>{assessmentLabel(driving)}</span>
                 </button>
               );
@@ -172,7 +196,9 @@ export function ForecastSummaryPanel() {
 
           {selected && (
             <div aria-live="polite">
-              <h3 style={{ marginBottom: "0.5rem" }}>{selected.period}</h3>
+              <h3 style={{ marginBottom: "0.5rem" }}>
+                {formatPeriod(selected.period, granularity)}
+              </h3>
               <div className="totals-row">
                 <div>
                   <div className="totals-num">{formatHours(Number(selected.totals.time))}</div>
@@ -180,7 +206,20 @@ export function ForecastSummaryPanel() {
                 </div>
                 <div>
                   <div className="totals-num">{formatEnergy(Number(selected.totals.energy))}</div>
-                  <div className="totals-label">energy</div>
+                  <div className="totals-label">net energy</div>
+                  <div
+                    className="totals-split"
+                    title="Draining and restorative energy that make up the net."
+                  >
+                    <span style={{ color: "var(--danger, #d33333)" }}>
+                      {formatEnergy(Number(selected.totals.energy_draining ?? 0), { signed: true })}{" "}
+                      drain
+                    </span>
+                    {" / "}
+                    <span style={{ color: "#2da05a" }}>
+                      {formatEnergy(Number(selected.totals.energy_restorative ?? 0))} recovery
+                    </span>
+                  </div>
                 </div>
                 <div>
                   <div className="totals-num">{formatMoney(Number(selected.totals.money))}</div>

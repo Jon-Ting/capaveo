@@ -26,7 +26,7 @@ const SUMMARY: ForecastSummary = {
   periods: [
     {
       period: "2026-01-12",
-      totals: { time: "2", energy: "8", money: "10" },
+      totals: { time: "2", energy: "8", money: "10", energy_draining: "11", energy_restorative: "-3" },
       breaches: [],
       assessments: [
         { resource_key: "time", status: "manageable", basis: "baseline", tag: null, amount: "2", anchor: "1" },
@@ -36,7 +36,7 @@ const SUMMARY: ForecastSummary = {
     },
     {
       period: "2026-01-19",
-      totals: { time: "3", energy: "12", money: "0" },
+      totals: { time: "3", energy: "12", money: "0", energy_draining: "12", energy_restorative: "0" },
       breaches: [
         { period: "2026-01-19", resource_key: "energy", tag: null, limit: "10", actual: "12", overage: "2" },
       ],
@@ -62,19 +62,60 @@ describe("ForecastSummaryPanel", () => {
     expect(lastGranularity).toBe("week");
     expect(lastPeriods).toBe(8);
     expect(screen.getByRole("heading", { name: /upcoming capacity/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /2026-01-12: energy near/i })).toBeInTheDocument();
+    // Tiles carry formatted labels ("wk of Jan 12"), never raw keys like 2026-01-12.
+    expect(
+      screen.getByRole("button", { name: /wk of Jan 12: energy near/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByText("2026-01-12")).not.toBeInTheDocument();
   });
 
   it("selects a period tile and reveals its detailed totals and assessment", () => {
     render(<ForecastSummaryPanel />);
-    fireEvent.click(screen.getByRole("button", { name: /2026-01-19: energy over/i }));
+    fireEvent.click(screen.getByRole("button", { name: /wk of Jan 19: energy over/i }));
 
-    expect(screen.getByRole("heading", { name: "2026-01-19" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /2026-01-19: energy over/i })).toHaveAttribute(
+    expect(screen.getByRole("heading", { name: "wk of Jan 19" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /wk of Jan 19: energy over/i })).toHaveAttribute(
       "aria-pressed",
       "true"
     );
     expect(screen.getByText("Budget: 10.0")).toBeInTheDocument();
+  });
+
+  it("reads a thin-history signal as 'building baseline', never 'unavailable'", () => {
+    mockSummary = {
+      ...SUMMARY,
+      baseline: null,
+      periods: [
+        {
+          period: "2026-01-12",
+          totals: { time: "2", energy: "8", money: "10", energy_draining: "8", energy_restorative: "0" },
+          breaches: [],
+          assessments: [
+            {
+              resource_key: "energy",
+              status: "building",
+              basis: "building",
+              tag: null,
+              amount: "8",
+              anchor: null,
+            },
+          ],
+        },
+      ],
+    };
+    render(<ForecastSummaryPanel />);
+    expect(
+      screen.getByRole("button", { name: /wk of Jan 12: energy building baseline/i })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/building your baseline/i)).toBeInTheDocument();
+  });
+
+  it("shows draining and restorative energy next to the net for the selected period", () => {
+    render(<ForecastSummaryPanel />);
+    // First tile (wk of Jan 12) is selected by default: net 8, drain +11, recovery -3.
+    expect(screen.getByText("net energy")).toBeInTheDocument();
+    expect(screen.getByText(/\+11\.0 drain/)).toBeInTheDocument();
+    expect(screen.getByText(/-3\.0 recovery/)).toBeInTheDocument();
   });
 
   it("updates the forecast query when controls change", () => {
@@ -94,8 +135,33 @@ describe("ForecastSummaryPanel", () => {
     expect(hint).toHaveTextContent(/recent average/i);
   });
 
+  it("labels a sustainable-level anchor as 'Sustainable'", () => {
+    mockSummary = {
+      ...SUMMARY,
+      periods: [
+        {
+          period: "2026-01-12",
+          totals: { time: "0", energy: "8", money: "0", energy_draining: "8", energy_restorative: "0" },
+          breaches: [],
+          assessments: [
+            {
+              resource_key: "energy",
+              status: "heavy",
+              basis: "sustainable",
+              tag: null,
+              amount: "8",
+              anchor: "6",
+            },
+          ],
+        },
+      ],
+    };
+    render(<ForecastSummaryPanel />);
+    expect(screen.getByText("Sustainable: 6.0")).toBeInTheDocument();
+  });
+
   it("shows an empty state when every upcoming bucket is zero", () => {
-    mockSummary = { ...SUMMARY, periods: SUMMARY.periods.map((period) => ({ ...period, totals: { time: "0", energy: "0", money: "0" } })) };
+    mockSummary = { ...SUMMARY, periods: SUMMARY.periods.map((period) => ({ ...period, totals: { time: "0", energy: "0", money: "0", energy_draining: "0", energy_restorative: "0" } })) };
     render(<ForecastSummaryPanel />);
     expect(screen.getByText(/no scheduled load in the next/i)).toBeInTheDocument();
   });

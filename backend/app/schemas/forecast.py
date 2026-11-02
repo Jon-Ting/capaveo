@@ -11,10 +11,8 @@ from app.schemas.budget_breach import BreachMarker
 
 ForecastGranularity = Literal["day", "week", "month"]
 ForecastResourceKey = Literal["time", "energy", "money"]
-ForecastStatus = Literal[
-    "within", "near", "over", "manageable", "heavy", "restorative", "unavailable"
-]
-ForecastBasis = Literal["budget", "baseline", "unavailable"]
+ForecastStatus = Literal["within", "near", "over", "manageable", "heavy", "restorative", "building"]
+ForecastBasis = Literal["budget", "sustainable", "baseline", "building"]
 
 
 class ForecastAssessment(BaseModel):
@@ -25,7 +23,8 @@ class ForecastAssessment(BaseModel):
     basis: ForecastBasis
     tag: str | None = None
     amount: Decimal
-    # Budget limit or historical average, depending on `basis`.
+    # Budget limit, sustainable level (scaled to the period), or historical average,
+    # depending on `basis`.
     anchor: Decimal | None = None
 
 
