@@ -17,12 +17,14 @@ def _upload(client, text: str):
 
 
 def _row(
+    id="",
     title="Meeting",
     start="2026-01-05T09:00:00+00:00",
     end="2026-01-05T11:00:00+00:00",
     all_day="False",
     tz="UTC",
     rrule="",
+    exdates="",
     duration="2.0",
     energy_est="3",
     energy_act="",
@@ -32,6 +34,7 @@ def _row(
 ):
     return ",".join(
         [
+            id,
             title,
             "",
             start,
@@ -39,6 +42,7 @@ def _row(
             all_day,
             tz,
             rrule,
+            exdates,
             duration,
             energy_est,
             energy_act,
@@ -148,7 +152,7 @@ def test_import_puts_a_series_rows_actual_on_its_latest_started_occurrence(auth_
         start="2099-01-05T09:00:00+00:00",
         end="2099-01-05T10:00:00+00:00",
         rrule="FREQ=WEEKLY",
-        energy_act="7",
+        energy_act="4",
     )
     assert (
         _upload(auth_client, "\n".join([HEADER_LINE, past, future]) + "\n").json()["imported"] == 2
@@ -158,7 +162,7 @@ def test_import_puts_a_series_rows_actual_on_its_latest_started_occurrence(auth_
     assert _actuals(auth_client, ids["Past"], "2025-01-27T09:00:00Z") == {"energy": "5.00"}
     assert _actuals(auth_client, ids["Past"], "2025-01-06T09:00:00Z") == {}
     # None has started yet, so the first one takes it.
-    assert _actuals(auth_client, ids["Future"], "2099-01-05T09:00:00Z") == {"energy": "7.00"}
+    assert _actuals(auth_client, ids["Future"], "2099-01-05T09:00:00Z") == {"energy": "4.00"}
 
 
 def test_import_skips_a_row_with_a_negative_money_actual(auth_client) -> None:
@@ -269,3 +273,136 @@ def test_import_reuses_existing_tag(auth_client) -> None:
     # No duplicate tag created.
     tags = auth_client.get("/tags").json()
     assert len([t for t in tags if t["name"] == "Family"]) == 1
+
+
+def test_reimport_onto_same_account_is_idempotent(sydney_client) -> None:
+    """Export then import back onto the same account: no duplicates, state unchanged."""
+    tid = sydney_client.post(
+        "/tags", json={"name": "Family", "kind": "people", "color": "#112233"}
+    ).json()["id"]
+    eid = sydney_client.post(
+        "/events",
+        json={
+            "title": "Client meeting",
+            "description": "notes",
+            "start_at": "2026-01-05T09:00:00+11:00",
+            "end_at": "2026-01-05T11:00:00+11:00",
+            "rrule": "FREQ=WEEKLY",
+            "costs": [{"resource_key": "energy", "estimated_amount": "3"}],
+            "tag_ids": [tid],
+        },
+    ).json()["id"]
+    sydney_client.post(
+        f"/events/{eid}/cancel-occurrence", json={"occurrence_start": "2026-01-11T22:00:00Z"}
+    )
+    sydney_client.post(
+        "/budgets",
+        json={"resource_key": "energy", "granularity": "week", "limit_amount": "20", "tag_id": tid},
+    )
+
+    exported = sydney_client.get("/events/export.csv").text
+    resp = _upload(sydney_client, exported)
+    assert resp.status_code == 200
+    assert resp.json()["imported"] == 1  # the one event, updated in place
+
+    # Nothing duplicated.
+    events = sydney_client.get("/events").json()
+    assert len(events) == 1
+    assert events[0]["id"] == eid  # same row, not a new one
+    assert events[0]["description"] == "notes"
+    tags = sydney_client.get("/tags").json()
+    assert len([t for t in tags if t["name"] == "Family"]) == 1
+    assert len(sydney_client.get("/budgets").json()) == 1
+
+    # Re-importing a second time still changes nothing.
+    assert _upload(sydney_client, exported).json()["imported"] == 1
+    assert len(sydney_client.get("/events").json()) == 1
+    assert len(sydney_client.get("/budgets").json()) == 1
+
+
+def test_backup_round_trips_exdates_tags_and_budgets_to_clean_account(sydney_client) -> None:
+    tid = sydney_client.post(
+        "/tags",
+        json={"name": "Boss", "kind": "people", "color": "#ff0000", "default_energy": "2"},
+    ).json()["id"]
+    eid = sydney_client.post(
+        "/events",
+        json={
+            "title": "1:1",
+            "start_at": "2026-01-05T09:00:00+11:00",
+            "end_at": "2026-01-05T10:00:00+11:00",
+            "rrule": "FREQ=WEEKLY",
+            "tag_ids": [tid],
+        },
+    ).json()["id"]
+    sydney_client.post(
+        f"/events/{eid}/cancel-occurrence", json={"occurrence_start": "2026-01-11T22:00:00Z"}
+    )
+    sydney_client.post(
+        "/budgets",
+        json={"resource_key": "energy", "granularity": "week", "limit_amount": "15", "tag_id": tid},
+    )
+    exported = sydney_client.get("/events/export.csv").text
+
+    from tests.conftest import register_and_login
+
+    sydney_client.post("/auth/logout")
+    sydney_client.cookies.clear()
+    register_and_login(sydney_client, "clean@example.com", timezone="Australia/Sydney")
+    assert _upload(sydney_client, exported).json()["skipped"] == 0
+
+    # Tag came back with its metadata.
+    boss = next(t for t in sydney_client.get("/tags").json() if t["name"] == "Boss")
+    assert boss["kind"] == "people"
+    assert boss["color"] == "#ff0000"
+    assert boss["default_energy"] == "2.00"
+    # The cancelled occurrence survives: that week has no occurrence.
+    occ = sydney_client.get(
+        "/events/occurrences",
+        params={"start": "2026-01-10T00:00:00Z", "end": "2026-01-13T00:00:00Z"},
+    ).json()
+    assert occ == []
+    # Budget came back, scoped to the recreated tag.
+    budgets = sydney_client.get("/budgets").json()
+    assert len(budgets) == 1
+    assert budgets[0]["limit_amount"] == "15.00"
+    assert budgets[0]["tag_id"] == boss["id"]
+
+
+def test_import_budget_with_unknown_tag_is_skipped(auth_client) -> None:
+    from app.services.csv_export import BUDGETS_MARKER
+
+    csv_text = "\n".join(
+        [
+            HEADER_LINE,
+            _row(title="x"),
+            "",
+            BUDGETS_MARKER,
+            "resource_key,granularity,limit_amount,tag",
+            "energy,week,10,Ghost",
+        ]
+    )
+    body = _upload(auth_client, csv_text).json()
+    assert body["imported"] == 1  # the event
+    assert any("unknown tag" in e["reason"].lower() for e in body["errors"])
+    assert auth_client.get("/budgets").json() == []
+
+
+def test_import_keeps_existing_tag_metadata(auth_client) -> None:
+    """A tag the user already tuned is not overwritten by the backup's version."""
+    from app.services.csv_export import TAGS_MARKER
+
+    auth_client.post("/tags", json={"name": "Work", "color": "#010203", "kind": "general"})
+    csv_text = "\n".join(
+        [
+            HEADER_LINE,
+            "",
+            TAGS_MARKER,
+            "name,color,kind,default_energy,default_money",
+            "Work,#999999,people,,",
+        ]
+    )
+    assert _upload(auth_client, csv_text).status_code == 200
+    work = next(t for t in auth_client.get("/tags").json() if t["name"] == "Work")
+    assert work["color"] == "#010203"  # unchanged
+    assert work["kind"] == "general"

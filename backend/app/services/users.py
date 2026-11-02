@@ -2,10 +2,12 @@
 
 import logging
 import uuid
+from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.auth.security import hash_password
 from app.models.event import Event
 from app.models.synced_event import SyncedEvent
 from app.models.user import User
@@ -29,6 +31,39 @@ def set_user_timezone(db: Session, user: User, zone: str) -> int:
     if moved:
         logger.info("Re-anchored %d events of user %s to the user's new zone", moved, user.id)
     return moved
+
+
+def set_sustainable_weekly_energy(db: Session, user: User, level: Decimal | None) -> None:
+    """Store (or clear, with None) the user's sustainable weekly energy target."""
+    user.sustainable_weekly_energy = level
+    db.commit()
+    db.refresh(user)
+
+
+def set_user_currency(db: Session, user: User, currency: str) -> None:
+    """Store the user's display currency (ISO 4217 code)."""
+    user.currency = currency
+    db.commit()
+    db.refresh(user)
+
+
+def change_password(db: Session, user: User, new_password: str) -> None:
+    """Replace the user's password hash. The caller verifies the current password first."""
+    user.hashed_password = hash_password(new_password)
+    db.commit()
+    logger.info("Changed password for user %s", user.id)
+
+
+def delete_account(db: Session, user: User) -> None:
+    """Delete the user and, by FK cascade, all their data (events, tags, budgets, sync)."""
+    user_id = user.id
+    # A direct DELETE lets Postgres cascade through every user-scoped table
+    # (events -> costs/actuals/event_tags, tags, budgets, connections -> synced_events).
+    # The ORM only tracks the events/tags relationships, so it would otherwise orphan
+    # budgets and connections.
+    db.execute(delete(User).where(User.id == user_id))
+    db.commit()
+    logger.info("Deleted account and all data for user %s", user_id)
 
 
 def _reanchor_legacy_events(db: Session, user_id: uuid.UUID, zone: str) -> int:

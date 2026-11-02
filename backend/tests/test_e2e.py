@@ -50,10 +50,15 @@ def test_full_happy_path(client) -> None:
     assert float(buckets[0]["totals"]["energy"]) == -8.0  # 4 x -2
     assert float(buckets[0]["totals"]["money"]) == 120.0  # 4 x 30
 
-    # Export contains the event.
+    # Export's events section contains the event.
     export = client.get("/events/export.csv")
     assert export.status_code == 200
-    rows = list(csv.DictReader(io.StringIO(export.text)))
+    event_lines = []
+    for line in export.text.splitlines():
+        if line.strip() == "" or line.strip().startswith("#"):
+            break
+        event_lines.append(line)
+    rows = list(csv.DictReader(io.StringIO("\n".join(event_lines))))
     assert len(rows) == 1
     assert rows[0]["title"] == "Weekly dinner"
     assert rows[0]["tags"] == "Family"

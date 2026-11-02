@@ -11,10 +11,24 @@ from app.auth.security import create_access_token, hash_password, verify_passwor
 from app.config import settings
 from app.db import get_db
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenOut, UserOut, UserUpdate
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    DeleteAccountRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenOut,
+    UserOut,
+    UserUpdate,
+)
 from app.services.rate_limit import auth_rate_limit
 from app.services.timezones import DEFAULT_ZONE
-from app.services.users import set_user_timezone
+from app.services.users import (
+    change_password,
+    delete_account,
+    set_sustainable_weekly_energy,
+    set_user_currency,
+    set_user_timezone,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +101,47 @@ def update_me(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> User:
-    """Change the current user's settings (their time zone)."""
-    set_user_timezone(db, current_user, payload.timezone)
+    """Change the current user's settings (time zone, currency, sustainable weekly energy).
+
+    Only fields present in the request body change; `sustainable_weekly_energy: null`
+    clears the target, while omitting it leaves the stored value untouched.
+    """
+    fields = payload.model_fields_set
+    if "timezone" in fields and payload.timezone is not None:
+        set_user_timezone(db, current_user, payload.timezone)
+    if "currency" in fields and payload.currency is not None:
+        set_user_currency(db, current_user, payload.currency)
+    if "sustainable_weekly_energy" in fields:
+        set_sustainable_weekly_energy(db, current_user, payload.sustainable_weekly_energy)
     return current_user
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+def change_my_password(
+    payload: ChangePasswordRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Change the current user's password after verifying the current one."""
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect"
+        )
+    change_password(db, current_user, payload.new_password)
+    # Keep the session alive with a fresh token so the user stays logged in.
+    _set_auth_cookie(response, create_access_token(str(current_user.id)))
+
+
+@router.post("/delete-account", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_account(
+    payload: DeleteAccountRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Delete the current user and all their data after re-confirming the password."""
+    if not verify_password(payload.password, current_user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password is incorrect")
+    delete_account(db, current_user)
+    response.delete_cookie(COOKIE_NAME, path="/")

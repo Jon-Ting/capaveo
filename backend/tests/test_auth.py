@@ -119,6 +119,30 @@ def test_update_me_requires_auth(client) -> None:
     assert client.patch("/auth/me", json={"timezone": "UTC"}).status_code == 401
 
 
+def test_new_user_defaults_to_usd(client) -> None:
+    _register(client)
+    client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})
+    assert client.get("/auth/me").json()["currency"] == "USD"
+
+
+def test_update_me_changes_the_currency(client) -> None:
+    _register(client)
+    client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})
+    resp = client.patch("/auth/me", json={"currency": "AUD"})
+    assert resp.status_code == 200
+    assert resp.json()["currency"] == "AUD"
+    assert client.get("/auth/me").json()["currency"] == "AUD"
+
+
+def test_update_me_rejects_a_malformed_currency(client) -> None:
+    _register(client)
+    client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})
+    # lowercase, wrong length, and symbols are all rejected by the ^[A-Z]{3}$ pattern.
+    for bad in ["usd", "US", "USDD", "$$$", "12"]:
+        assert client.patch("/auth/me", json={"currency": bad}).status_code == 422
+    assert client.get("/auth/me").json()["currency"] == "USD"
+
+
 def test_logout_clears_cookie(client) -> None:
     _register(client)
     client.post("/auth/login", json={"email": "jon@example.com", "password": "supersecret1"})

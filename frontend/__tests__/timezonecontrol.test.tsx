@@ -21,7 +21,13 @@ import { TimeZoneControl } from "../components/TimeZoneControl";
 
 beforeEach(() => {
   update.mutateAsync.mockReset().mockResolvedValue({});
-  user = { id: "u1", email: "jon@example.com", timezone: "UTC" };
+  user = {
+    id: "u1",
+    email: "jon@example.com",
+    timezone: "UTC",
+    currency: "USD",
+    sustainable_weekly_energy: null,
+  };
 });
 
 describe("TimeZoneControl", () => {
@@ -41,7 +47,13 @@ describe("TimeZoneControl", () => {
   });
 
   it("hides the browser-zone button when the zones match", () => {
-    user = { id: "u1", email: "jon@example.com", timezone: "Australia/Sydney" };
+    user = {
+      id: "u1",
+      email: "jon@example.com",
+      timezone: "Australia/Sydney",
+      currency: "USD",
+      sustainable_weekly_energy: null,
+    };
     render(<TimeZoneControl />);
     expect(screen.getByLabelText(/time zone/i)).toHaveValue("Australia/Sydney");
     expect(screen.queryByRole("button", { name: /^use/i })).not.toBeInTheDocument();
