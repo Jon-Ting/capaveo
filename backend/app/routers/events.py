@@ -5,11 +5,14 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user
 from app.db import get_db
+from app.models.tag import Tag
 from app.models.user import User
+from app.repositories.budgets import list_budgets
 from app.repositories.events import get_event, list_events
 from app.schemas.event import (
     CancelOccurrenceIn,
@@ -20,9 +23,10 @@ from app.schemas.event import (
     OccurrenceOut,
 )
 from app.schemas.occurrence_actual import OccurrenceActualsIn, OccurrenceActualsOut
-from app.services.csv_export import events_to_csv
+from app.services.csv_export import export_to_csv
 from app.services.csv_import import CsvImportError, import_events_from_csv
 from app.services.events import (
+    ConfirmRequiredError,
     ValidationError,
     cancel_occurrence,
     create_event,
@@ -74,8 +78,9 @@ def create(
 
 @router.get("/export.csv")
 def export_csv(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Response:
-    """Export all of the user's events (with costs and tags) as CSV."""
-    csv_text = events_to_csv(db, list_events(db, user.id))
+    """Export the user's events, tags and budgets as one CSV backup."""
+    tags = db.scalars(select(Tag).where(Tag.user_id == user.id)).all()
+    csv_text = export_to_csv(db, list_events(db, user.id), tags, list_budgets(db, user.id))
     return Response(
         content=csv_text,
         media_type="text/csv",
@@ -138,13 +143,21 @@ def read(
 def replace(
     event_id: uuid.UUID,
     payload: EventUpdate,
+    drop_series_edits: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> EventOut:
-    """Replace an event's fields, costs, and tags."""
+    """Replace an event's fields, costs, and tags.
+
+    Moving a series' start shifts its cancelled dates and logged actuals onto the new
+    occurrences. If an edit (a changed repeat rule, or a start move that doesn't map cleanly)
+    would drop them, the request returns 409 unless ``drop_series_edits`` is set.
+    """
     event = _get_owned_event(db, user, event_id)
     try:
-        event = update_event(db, event, payload)
+        event = update_event(db, event, payload, drop_series_edits=drop_series_edits)
+    except ConfirmRequiredError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return serialize_event(db, event)

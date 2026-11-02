@@ -12,7 +12,7 @@ import {
   isoToLocalInput,
   localInputToIso,
 } from "../lib/datetime";
-import { formatEnergy, formatMoney } from "../lib/format";
+import { formatEnergy, formatMoney, trimDecimal } from "../lib/format";
 import {
   useCancelOccurrence,
   useCreateEvent,
@@ -28,7 +28,13 @@ import {
   type EventInput,
 } from "../lib/events";
 import { composeRrule, parseRrule, type Freq, type RecurrenceEnd } from "../lib/rrule";
+import { useBodyScrollLock } from "../lib/scrollLock";
 import { browserTimeZone } from "../lib/timezone";
+
+// Energy is a signed per-event score on a fixed scale (restorative is negative), matching
+// the backend's CostIn/ActualIn validation. The form shows the range and reference points.
+const ENERGY_MIN = -5;
+const ENERGY_MAX = 5;
 
 const FREQ_OPTIONS: { label: string; value: Freq }[] = [
   { label: "Daily", value: "DAILY" },
@@ -39,13 +45,24 @@ const FREQ_OPTIONS: { label: string; value: Freq }[] = [
 
 interface Props {
   eventId: string | null; // null = create mode
-  initialStart?: string; // ISO, used when creating from a calendar click
+  initialStart?: string; // ISO, used when creating from a calendar click/selection
+  initialEnd?: string; // ISO end of a dragged selection (timed views)
+  initialAllDay?: boolean; // true for a month-view day click / all-day selection
   occurrenceStart?: string; // ISO of the specific occurrence clicked (recurring events)
   onClose: () => void;
 }
 
-export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: Props) {
+export function EventModal({
+  eventId,
+  initialStart,
+  initialEnd,
+  initialAllDay,
+  occurrenceStart,
+  onClose,
+}: Props) {
   const isEdit = !!eventId;
+  // Freeze the page behind the dialog so it can't scroll while the modal is open.
+  useBodyScrollLock();
   // Actuals belong to the occurrence that was clicked (a one-off event has just one).
   const canLogActuals = isEdit && !!occurrenceStart;
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -64,6 +81,7 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   const createTag = useCreateTag();
 
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [allDay, setAllDay] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -74,6 +92,9 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   // Structured recurrence: whether it repeats, the frequency, the interval, and
   // when it ends. Composed into an RRULE string on save.
   const [repeats, setRepeats] = useState(false);
+  // A rule the structured editor can't represent (e.g. an imported BYDAY rule). Kept
+  // verbatim and sent back unchanged until the user replaces it with the simple editor.
+  const [customRrule, setCustomRrule] = useState<string | null>(null);
   const [freq, setFreq] = useState<Freq>("WEEKLY");
   const [interval, setInterval] = useState(1);
   const [endType, setEndType] = useState<RecurrenceEnd["type"]>("never");
@@ -84,11 +105,15 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmCancelOcc, setConfirmCancelOcc] = useState(false);
+  // Set when a start/rule change can't carry the series' cancelled dates (backend 409):
+  // holds the message to show and re-submits with confirmation when the user agrees.
+  const [confirmDropEdits, setConfirmDropEdits] = useState<string | null>(null);
 
   // Seed form: from the existing event (edit) or the clicked slot (create).
   useEffect(() => {
     if (isEdit && existing) {
       setTitle(existing.title);
+      setDescription(existing.description ?? "");
       setAllDay(existing.all_day);
       if (existing.all_day) {
         setStart(isoToLocalDate(existing.start_at));
@@ -97,33 +122,57 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
         setStart(isoToLocalInput(existing.start_at));
         setEnd(isoToLocalInput(existing.end_at));
       }
-      setEnergy(costAmount(existing.costs, "energy"));
-      setMoney(costAmount(existing.costs, "money"));
+      setEnergy(trimDecimal(costAmount(existing.costs, "energy")));
+      setMoney(trimDecimal(costAmount(existing.costs, "money")));
       const rec = parseRrule(existing.rrule);
       if (rec) {
         setRepeats(true);
+        setCustomRrule(null);
         setFreq(rec.freq);
         setInterval(rec.interval);
         setEndType(rec.end.type);
         if (rec.end.type === "until") setUntilDate(rec.end.date);
         if (rec.end.type === "count") setCount(rec.end.count);
+      } else if (existing.rrule) {
+        // A rule the simple editor can't represent (e.g. "every weekday" from Google).
+        setRepeats(true);
+        setCustomRrule(existing.rrule);
       } else {
         setRepeats(false);
+        setCustomRrule(null);
       }
       setSelectedTags(existing.tags.map((t) => t.id));
     } else if (!isEdit) {
-      const base = initialStart ? new Date(initialStart) : new Date();
-      const later = new Date(base.getTime() + 60 * 60 * 1000);
-      setStart(isoToLocalInput(base.toISOString()));
-      setEnd(isoToLocalInput(later.toISOString()));
+      if (initialAllDay) {
+        // A month-view day click / all-day drag: date inputs, no wall time. The
+        // selection end is exclusive (next-day midnight), matching the all-day
+        // edit path; fall back to a single day when no end was supplied.
+        setAllDay(true);
+        const startDate = initialStart ? new Date(initialStart) : new Date();
+        const endDate = initialEnd
+          ? new Date(initialEnd)
+          : new Date(startDate.getTime() + 24 * 60 * 60 * 1000);
+        setStart(isoToLocalDate(startDate.toISOString()));
+        setEnd(isoToLocalDate(endDate.toISOString()));
+      } else {
+        // A timed drag (week/day view) fills its exact range; a plain new event
+        // or a click without an end defaults to a one-hour slot.
+        setAllDay(false);
+        const base = initialStart ? new Date(initialStart) : new Date();
+        const later = initialEnd
+          ? new Date(initialEnd)
+          : new Date(base.getTime() + 60 * 60 * 1000);
+        setStart(isoToLocalInput(base.toISOString()));
+        setEnd(isoToLocalInput(later.toISOString()));
+      }
     }
-  }, [isEdit, existing, initialStart]);
+  }, [isEdit, existing, initialStart, initialEnd, initialAllDay]);
 
   // Seed the actuals from the clicked occurrence; other occurrences keep their own.
   useEffect(() => {
     if (!loggedActuals) return;
-    setActualEnergy(actualAmount(loggedActuals.actuals, "energy"));
-    setActualMoney(actualAmount(loggedActuals.actuals, "money"));
+    setActualEnergy(trimDecimal(actualAmount(loggedActuals.actuals, "energy")));
+    setActualMoney(trimDecimal(actualAmount(loggedActuals.actuals, "money")));
   }, [loggedActuals]);
 
   // Focus management: capture the trigger, autofocus the first field, and
@@ -170,10 +219,25 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
     }
   };
 
+  // Selecting a tag that carries defaults pre-fills an empty energy/money field, mirroring the
+  // backend's create-time seeding (the backend still applies defaults on save regardless).
+  const prefillFromTag = (id: string) => {
+    const tag = (tags ?? []).find((t) => t.id === id);
+    if (!tag) return;
+    if (tag.default_energy != null && energy.trim() === "") {
+      setEnergy(trimDecimal(tag.default_energy));
+    }
+    if (tag.default_money != null && money.trim() === "") {
+      setMoney(trimDecimal(tag.default_money));
+    }
+  };
+
   const toggleTag = (id: string) =>
-    setSelectedTags((prev) =>
-      prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]
-    );
+    setSelectedTags((prev) => {
+      if (prev.includes(id)) return prev.filter((t) => t !== id);
+      prefillFromTag(id);
+      return [...prev, id];
+    });
 
   const addTag = async () => {
     if (!newTagName.trim()) return;
@@ -188,6 +252,8 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
 
   const currentRrule = (): string | null => {
     if (!repeats) return null;
+    // An unrepresentable imported rule is sent back verbatim until the user replaces it.
+    if (customRrule) return customRrule;
     let end: RecurrenceEnd = { type: "never" };
     if (endType === "until" && untilDate) end = { type: "until", date: untilDate };
     else if (endType === "count") end = { type: "count", count };
@@ -208,6 +274,8 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
     if (money.trim() !== "") costs.push({ resource_key: "money", estimated_amount: money });
     return {
       title,
+      // Trim to null so clearing the field removes the description rather than storing "".
+      description: description.trim() === "" ? null : description,
       all_day: allDay,
       // All-day events store the local midnight of their date; timed events the
       // wall-clock time. Both are read in the browser's zone, which the form also
@@ -234,9 +302,26 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
   };
 
   const savedActuals = loggedActuals?.actuals ?? [];
+  // Compare against the trimmed saved values, matching how the inputs are seeded,
+  // so re-saving an untouched occurrence doesn't look like a change.
   const actualsChanged =
-    actualEnergy !== actualAmount(savedActuals, "energy") ||
-    actualMoney !== actualAmount(savedActuals, "money");
+    actualEnergy !== trimDecimal(actualAmount(savedActuals, "energy")) ||
+    actualMoney !== trimDecimal(actualAmount(savedActuals, "money"));
+
+  // Run an edit, optionally confirming that it may drop the series' cancelled dates. A 409
+  // means the change can't carry them, so we ask first and retry with dropSeriesEdits.
+  const runUpdate = async (id: string, dropSeriesEdits: boolean) => {
+    try {
+      await updateEvent.mutateAsync({ id, input: buildInput(), dropSeriesEdits });
+      onClose();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConfirmDropEdits(err.message);
+        return;
+      }
+      setError(err instanceof ApiError ? err.message : "Could not save event");
+    }
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,20 +331,25 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
       setError("End must be after start");
       return;
     }
-    try {
-      if (isEdit && eventId) {
+    if (isEdit && eventId) {
+      try {
         // Actuals first, so they land on the occurrence that was clicked. If this save
         // also moves a one-off event, the backend moves its actuals along with it.
         if (occurrenceStart && actualsChanged) {
           await setActuals.mutateAsync({ id: eventId, occurrenceStart, actuals: buildActuals() });
         }
-        await updateEvent.mutateAsync({ id: eventId, input: buildInput() });
-      } else {
-        await createEvent.mutateAsync(buildInput());
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Could not save event");
+        return;
       }
-      onClose();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save event");
+      await runUpdate(eventId, false);
+    } else {
+      try {
+        await createEvent.mutateAsync(buildInput());
+        onClose();
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Could not save event");
+      }
     }
   };
 
@@ -347,8 +437,17 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
         </h3>
         {/* Any edit to a field clears a stale error (change events bubble to the form). */}
         <form onSubmit={save} onChange={() => setError(null)}>
+          <div className="modal-body-scroll">
           <label htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} required />
+
+          <label htmlFor="description">Description</label>
+          <textarea
+            id="description"
+            rows={2}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
 
           <label className="inline-label">
             <input
@@ -384,15 +483,21 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
 
           <div className="row">
             <div>
-              <label htmlFor="energy">Energy (can be negative)</label>
+              <label htmlFor="energy">Energy (−5 to +5)</label>
               <input
                 id="energy"
                 type="number"
-                step="any"
+                min={ENERGY_MIN}
+                max={ENERGY_MAX}
+                step="0.5"
                 value={energy}
                 onChange={(e) => setEnergy(e.target.value)}
-                placeholder="e.g. 5 or -3"
+                placeholder="e.g. 3 or -2"
+                aria-describedby="energy-scale"
               />
+              <p id="energy-scale" className="hint">
+                −5 very restorative · 0 neutral · +5 very draining
+              </p>
             </div>
             <div>
               <label htmlFor="money">Money</label>
@@ -414,12 +519,32 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
               <input
                 type="checkbox"
                 checked={repeats}
-                onChange={(e) => setRepeats(e.target.checked)}
+                onChange={(e) => {
+                  setRepeats(e.target.checked);
+                  // Turning repeat off drops any imported custom rule too.
+                  if (!e.target.checked) setCustomRrule(null);
+                }}
               />
               Repeats
             </label>
 
-            {repeats && (
+            {repeats && customRrule && (
+              <div className="custom-rrule">
+                <p className="hint">
+                  Custom repeat (from Google): <code>{customRrule}</code>. It's kept as-is unless
+                  you switch to the simple editor.
+                </p>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setCustomRrule(null)}
+                >
+                  Use the simple editor
+                </button>
+              </div>
+            )}
+
+            {repeats && !customRrule && (
               <>
                 <div className="row">
                   <div>
@@ -487,10 +612,11 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
                 )}
               </>
             )}
-            {isEdit && isRecurring && !occurrenceStart && (
+            {isEdit && isRecurring && (
               <p className="hint">
-                Editing here changes the whole series. To cancel a single date, open that
-                occurrence from the calendar.
+                {occurrenceStart && `You opened ${occurrenceLabel}. `}
+                Editing here changes the whole series. To cancel a single date, use
+                &ldquo;Remove this date&rdquo; below.
               </p>
             )}
           </fieldset>
@@ -500,11 +626,13 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
               <legend>Actuals for {occurrenceLabel} (optional — log what it really cost)</legend>
               <div className="row">
                 <div>
-                  <label htmlFor="actual-energy">Actual energy</label>
+                  <label htmlFor="actual-energy">Actual energy (−5 to +5)</label>
                   <input
                     id="actual-energy"
                     type="number"
-                    step="any"
+                    min={ENERGY_MIN}
+                    max={ENERGY_MAX}
+                    step="0.5"
                     value={actualEnergy}
                     onChange={(e) => setActualEnergy(e.target.value)}
                   />
@@ -561,6 +689,7 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
               {error}
             </p>
           )}
+          </div>
 
           <div className="modal-actions">
             {isEdit && (
@@ -580,7 +709,7 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
                 onClick={() => setConfirmCancelOcc(true)}
                 disabled={busy}
               >
-                Delete this occurrence
+                Remove this date
               </button>
             )}
             <div style={{ flex: 1 }} />
@@ -609,17 +738,35 @@ export function EventModal({ eventId, initialStart, occurrenceStart, onClose }: 
           onCancel={() => setConfirmDelete(false)}
         />
       )}
-      {confirmCancelOcc && (
+      {confirmDropEdits && eventId && (
         <ConfirmDialog
-          title="Cancel this occurrence?"
+          title="Drop this series' removed dates?"
           message={
             <p style={{ margin: 0 }}>
-              This cancels only the occurrence on{" "}
-              {occurrenceStart ? new Date(occurrenceStart).toLocaleString() : "this date"}. The
-              rest of the series is kept.
+              {confirmDropEdits}. Its previously removed dates will come back. Save anyway?
             </p>
           }
-          confirmLabel="Cancel occurrence"
+          confirmLabel="Save and drop them"
+          cancelLabel="Keep editing"
+          busy={updateEvent.isPending}
+          onConfirm={() => {
+            setConfirmDropEdits(null);
+            void runUpdate(eventId, true);
+          }}
+          onCancel={() => setConfirmDropEdits(null)}
+        />
+      )}
+      {confirmCancelOcc && (
+        <ConfirmDialog
+          title="Remove this date?"
+          message={
+            <p style={{ margin: 0 }}>
+              This removes only {occurrenceLabel || "this date"} from the series. The rest of the
+              series is kept.
+            </p>
+          }
+          confirmLabel="Remove this date"
+          cancelLabel="Keep it"
           busy={cancelOccurrence.isPending}
           onConfirm={confirmCancelOccurrence}
           onCancel={() => setConfirmCancelOcc(false)}

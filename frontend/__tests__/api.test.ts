@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { api, ApiError, uploadFile } from "../lib/api";
+import { api, ApiError, setUnauthorizedHandler, uploadFile } from "../lib/api";
 
 // Stub fetch at the network boundary with a real Response, built fresh per call.
 function respond(body: string, status: number, statusText = "") {
@@ -54,6 +54,51 @@ describe("api error messages", () => {
     const err = await errorOf(api.get("/events"));
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 500, message: expected });
+  });
+});
+
+describe("unauthorized handler (expired session)", () => {
+  afterEach(() => setUnauthorizedHandler(null));
+
+  it("fires on a 401 from a data request", async () => {
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    respond(JSON.stringify({ detail: "Not authenticated" }), 401, "Unauthorized");
+    await errorOf(api.get("/events"));
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+  });
+
+  it("fires on a 401 from a file upload", async () => {
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    respond("", 401, "Unauthorized");
+    const file = new File(["x"], "events.csv", { type: "text/csv" });
+    await errorOf(uploadFile("/events/import.csv", file));
+    expect(onUnauthorized).toHaveBeenCalledOnce();
+  });
+
+  it("does not fire on the session probe (/auth/me) 401", async () => {
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    respond(JSON.stringify({ detail: "Not authenticated" }), 401, "Unauthorized");
+    await errorOf(api.get("/auth/me"));
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("does not fire on a failed login (/auth/login) 401", async () => {
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    respond(JSON.stringify({ detail: "Invalid credentials" }), 401, "Unauthorized");
+    await errorOf(api.post("/auth/login", { email: "x", password: "y" }));
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("does not fire on non-401 errors", async () => {
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    respond(JSON.stringify({ detail: "boom" }), 500, "Internal Server Error");
+    await errorOf(api.get("/events"));
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
 

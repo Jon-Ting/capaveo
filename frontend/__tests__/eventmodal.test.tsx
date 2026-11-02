@@ -1,6 +1,8 @@
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "../lib/api";
+
 // Mock the data hooks so the modal renders without a real backend.
 const createMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
 const updateMut = { mutateAsync: vi.fn().mockResolvedValue({}), isPending: false };
@@ -33,7 +35,8 @@ function actualsFor(id: string, occurrenceStart: string) {
     loggedActuals.set(key, {
       event_id: id,
       occurrence_start: occurrenceStart,
-      actuals: id === "e1" ? [{ resource_key: "energy", actual_amount: "8.00" }] : [],
+      // On the fixed -5..+5 energy scale (D2); 4 vs the estimate of 5.
+      actuals: id === "e1" ? [{ resource_key: "energy", actual_amount: "4.00" }] : [],
     });
   }
   return loggedActuals.get(key);
@@ -50,14 +53,42 @@ const recurringEvent = {
 // A zone that is neither test run's browser zone (UTC, Australia/Sydney).
 const chicagoEvent = { ...editEvent, id: "c1", tz: "America/Chicago" };
 
-let eventForId: (id: string) => typeof editEvent | typeof recurringEvent = () => editEvent;
+// An imported "every weekday" rule the simple editor can't represent, with a description.
+const weekdayEvent = {
+  ...editEvent,
+  id: "w1",
+  title: "Daily standup",
+  description: "From the engineering calendar",
+  rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+};
+
+let eventForId: (id: string) => Record<string, unknown> = () => editEvent;
 
 vi.mock("../lib/events", () => ({
   useEvent: (id: string | null) => ({ data: id ? eventForId(id) : undefined }),
   useOccurrenceActuals: (id: string | null, occurrenceStart?: string) => ({
     data: id && occurrenceStart ? actualsFor(id, occurrenceStart) : undefined,
   }),
-  useTags: () => ({ data: [{ id: "t1", name: "Family", color: "#888888", kind: "people" }] }),
+  useTags: () => ({
+    data: [
+      {
+        id: "t1",
+        name: "Family",
+        color: "#888888",
+        kind: "people",
+        default_energy: null,
+        default_money: null,
+      },
+      {
+        id: "t2",
+        name: "Gym",
+        color: "#4477aa",
+        kind: "general",
+        default_energy: "-2",
+        default_money: "15",
+      },
+    ],
+  }),
   useCreateEvent: () => createMut,
   useUpdateEvent: () => updateMut,
   useDeleteEvent: () => deleteMut,
@@ -94,6 +125,44 @@ describe("EventModal (create mode)", () => {
   it("does not show the actuals section in create mode", () => {
     render(<EventModal eventId={null} onClose={() => {}} />);
     expect(screen.queryByText(/log what it really cost/i)).not.toBeInTheDocument();
+  });
+});
+
+// A stable object (not a per-call factory) so the modal's seeding effect, which
+// depends on the event object, doesn't re-run every render.
+const integerEnergyEvent = {
+  ...editEvent,
+  id: "n1",
+  costs: [{ resource_key: "energy", estimated_amount: "2.00" }],
+};
+
+describe("EventModal estimate display", () => {
+  it("seeds an integer energy estimate as '2', not '2.00'", () => {
+    eventForId = () => integerEnergyEvent;
+    render(<EventModal eventId="n1" onClose={() => {}} />);
+    const energy = screen.getByLabelText(/energy/i) as HTMLInputElement;
+    expect(energy.value).toBe("2");
+    eventForId = () => editEvent;
+  });
+});
+
+describe("EventModal energy scale (D2)", () => {
+  it("bounds the energy estimate input to the -5..+5 scale and shows reference points", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const energy = screen.getByLabelText(/^energy/i) as HTMLInputElement;
+    expect(energy.min).toBe("-5");
+    expect(energy.max).toBe("5");
+    // A short legend names the ends of the scale.
+    const legend = screen.getByText(/very restorative.*very draining/i);
+    expect(legend).toBeInTheDocument();
+    expect(energy.getAttribute("aria-describedby")).toBe(legend.id);
+  });
+
+  it("bounds the actual-energy input to the same -5..+5 scale", () => {
+    render(<EventModal eventId="e1" occurrenceStart={EDIT_OCCURRENCE} onClose={() => {}} />);
+    const actualEnergy = screen.getByLabelText(/actual energy/i) as HTMLInputElement;
+    expect(actualEnergy.min).toBe("-5");
+    expect(actualEnergy.max).toBe("5");
   });
 });
 
@@ -138,6 +207,51 @@ describe("EventModal all-day", () => {
     expect(start.type).toBe("date");
     expect(start.value).toBe("2026-12-21");
     eventForId = () => editEvent;
+  });
+});
+
+describe("EventModal pre-filled selection (create mode)", () => {
+  it("pre-fills a timed drag with its exact start and end as wall-clock inputs", () => {
+    const start = new Date("2026-11-04T13:00:00").toISOString();
+    const end = new Date("2026-11-04T15:30:00").toISOString();
+    render(
+      <EventModal eventId={null} initialStart={start} initialEnd={end} onClose={() => {}} />
+    );
+    expect(screen.getByRole("checkbox", { name: /all day/i })).not.toBeChecked();
+    const startInput = screen.getByLabelText(/^start$/i) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/^end$/i) as HTMLInputElement;
+    expect(startInput.type).toBe("datetime-local");
+    expect(startInput.value).toBe("2026-11-04T13:00");
+    expect(endInput.value).toBe("2026-11-04T15:30");
+  });
+
+  it("defaults a one-hour slot when a timed selection has no end", () => {
+    const start = new Date("2026-11-04T13:00:00").toISOString();
+    render(<EventModal eventId={null} initialStart={start} onClose={() => {}} />);
+    const endInput = screen.getByLabelText(/^end$/i) as HTMLInputElement;
+    expect(endInput.value).toBe("2026-11-04T14:00");
+  });
+
+  it("pre-fills an all-day selection as date inputs (month-view day click)", () => {
+    // FullCalendar's all-day selection end is exclusive: a single-day click on
+    // the 4th spans [4th, 5th).
+    const start = new Date("2026-11-04T00:00:00").toISOString();
+    const end = new Date("2026-11-05T00:00:00").toISOString();
+    render(
+      <EventModal
+        eventId={null}
+        initialStart={start}
+        initialEnd={end}
+        initialAllDay
+        onClose={() => {}}
+      />
+    );
+    expect(screen.getByRole("checkbox", { name: /all day/i })).toBeChecked();
+    const startInput = screen.getByLabelText(/^start$/i) as HTMLInputElement;
+    const endInput = screen.getByLabelText(/^end$/i) as HTMLInputElement;
+    expect(startInput.type).toBe("date");
+    expect(startInput.value).toBe("2026-11-04");
+    expect(endInput.value).toBe("2026-11-05");
   });
 });
 
@@ -203,6 +317,28 @@ describe("EventModal tag toggle accessibility", () => {
     expect(chip).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(chip);
     expect(chip).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("EventModal tag defaults pre-fill (5.2)", () => {
+  it("pre-fills empty energy/money from a selected tag's defaults", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const energy = screen.getByLabelText(/^energy/i) as HTMLInputElement;
+    const money = screen.getByLabelText(/^money$/i) as HTMLInputElement;
+    expect(energy.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Gym" }));
+    expect(energy.value).toBe("-2");
+    expect(money.value).toBe("15");
+  });
+
+  it("does not overwrite an estimate the user already entered", () => {
+    render(<EventModal eventId={null} onClose={() => {}} />);
+    const energy = screen.getByLabelText(/^energy/i) as HTMLInputElement;
+    fireEvent.change(energy, { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Gym" }));
+    // User's energy stays; money (empty) is still seeded.
+    expect(energy.value).toBe("4");
+    expect((screen.getByLabelText(/^money$/i) as HTMLInputElement).value).toBe("15");
   });
 });
 
@@ -318,16 +454,17 @@ describe("EventModal (edit mode) actuals", () => {
     renderEdit();
     expect(screen.getByText(/actuals for .*log what it really cost/i)).toBeInTheDocument();
     const actualEnergy = screen.getByLabelText(/actual energy/i) as HTMLInputElement;
-    expect(actualEnergy.value).toBe("8.00");
-    // Variance: actual 8 vs est 5 => +3.0
-    expect(screen.getByText(/\+3\.0/)).toBeInTheDocument();
+    // Trimmed for display: "4.00" shows as "4" (numerically unchanged).
+    expect(actualEnergy.value).toBe("4");
+    // Variance: actual 4 vs est 5 => -1.0
+    expect(screen.getByText(/-1\.0/)).toBeInTheDocument();
   });
 
   it("logs changed actuals on the clicked occurrence before saving the event", async () => {
     setActualsMut.mutateAsync.mockClear();
     updateMut.mutateAsync.mockClear();
     renderEdit();
-    fireEvent.change(screen.getByLabelText(/actual energy/i), { target: { value: "6" } });
+    fireEvent.change(screen.getByLabelText(/actual energy/i), { target: { value: "3" } });
     fireEvent.change(screen.getByLabelText(/actual money/i), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
@@ -336,16 +473,18 @@ describe("EventModal (edit mode) actuals", () => {
       id: "e1",
       occurrenceStart: EDIT_OCCURRENCE,
       actuals: [
-        { resource_key: "energy", actual_amount: "6" },
+        { resource_key: "energy", actual_amount: "3" },
         { resource_key: "money", actual_amount: "20" },
       ],
     });
     expect(setActualsMut.mutateAsync.mock.invocationCallOrder[0]).toBeLessThan(
       updateMut.mutateAsync.mock.invocationCallOrder[0]
     );
-    // The event itself carries estimates only.
+    // The event itself carries estimates only. Seeded "5.00" is trimmed to "5"
+    // for the input (so an integer estimate doesn't show as "5.00"); it's
+    // numerically unchanged.
     const { costs } = updateMut.mutateAsync.mock.calls[0][0].input;
-    expect(costs).toEqual([{ resource_key: "energy", estimated_amount: "5.00" }]);
+    expect(costs).toEqual([{ resource_key: "energy", estimated_amount: "5" }]);
   });
 
   it("clears an emptied actual and leaves unchanged actuals alone", async () => {
@@ -438,10 +577,13 @@ describe("EventModal single-occurrence cancel (EXDATE)", () => {
     render(
       <EventModal eventId="r1" occurrenceStart="2026-01-19T09:00:00Z" onClose={() => {}} />
     );
-    fireEvent.click(screen.getByRole("button", { name: /delete this occurrence/i }));
-    // Confirmation gate shown; nothing cancelled yet.
+    fireEvent.click(screen.getByRole("button", { name: /remove this date/i }));
+    // Confirmation gate shown; nothing cancelled yet. One verb throughout: "Remove this date".
     expect(cancelOccMut.mutateAsync).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /cancel occurrence/i }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByRole("heading", { name: /remove this date\?/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /keep it/i })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /remove this date/i }));
     await vi.waitFor(() =>
       expect(cancelOccMut.mutateAsync).toHaveBeenCalledWith({
         id: "r1",
@@ -451,13 +593,108 @@ describe("EventModal single-occurrence cancel (EXDATE)", () => {
     eventForId = () => editEvent;
   });
 
-  it("hides the occurrence action and documents the limitation without an occurrence start", () => {
+  it("names the opened occurrence and still shows the series note when one is opened", () => {
+    eventForId = () => recurringEvent;
+    render(
+      <EventModal eventId="r1" occurrenceStart="2026-01-19T09:00:00Z" onClose={() => {}} />
+    );
+    // The series note is shown on the occurrence path too (not hidden), and names the date.
+    expect(screen.getByText(/you opened/i)).toBeInTheDocument();
+    expect(screen.getByText(/editing here changes the whole series/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /remove this date/i })).toBeInTheDocument();
+    eventForId = () => editEvent;
+  });
+
+  it("hides the occurrence action but still shows the series note without an occurrence start", () => {
     eventForId = () => recurringEvent;
     render(<EventModal eventId="r1" onClose={() => {}} />);
     expect(
-      screen.queryByRole("button", { name: /delete this occurrence/i })
+      screen.queryByRole("button", { name: /remove this date/i })
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/to cancel a single date, open that occurrence/i)).toBeInTheDocument();
+    expect(screen.getByText(/editing here changes the whole series/i)).toBeInTheDocument();
+    eventForId = () => editEvent;
+  });
+});
+
+describe("EventModal series-edit confirmation (3.5)", () => {
+  it("asks before dropping removed dates when the backend returns 409, then retries confirmed", async () => {
+    eventForId = () => recurringEvent;
+    updateMut.mutateAsync.mockReset();
+    // First save: the backend can't carry the cancelled dates (409). Second: confirmed.
+    updateMut.mutateAsync
+      .mockRejectedValueOnce(new ApiError(409, "Changing the repeat rule would drop cancelled dates"))
+      .mockResolvedValueOnce({});
+    const onClose = vi.fn();
+    render(<EventModal eventId="r1" onClose={onClose} />);
+
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+    // The confirm dialog appears; the modal didn't close.
+    await vi.waitFor(() =>
+      expect(screen.getByRole("heading", { name: /drop this series/i })).toBeInTheDocument()
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(updateMut.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(updateMut.mutateAsync.mock.calls[0][0].dropSeriesEdits).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /save and drop them/i }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(updateMut.mutateAsync).toHaveBeenCalledTimes(2);
+    expect(updateMut.mutateAsync.mock.calls[1][0].dropSeriesEdits).toBe(true);
+
+    updateMut.mutateAsync.mockReset();
+    updateMut.mutateAsync.mockResolvedValue({});
+    eventForId = () => editEvent;
+  });
+});
+
+describe("EventModal keeps fields it doesn't edit", () => {
+  it("round-trips a description, sending the edited text", async () => {
+    eventForId = () => weekdayEvent;
+    updateMut.mutateAsync.mockClear();
+    render(<EventModal eventId="w1" onClose={() => {}} />);
+    const desc = screen.getByLabelText(/description/i) as HTMLTextAreaElement;
+    expect(desc.value).toBe("From the engineering calendar");
+    fireEvent.change(desc, { target: { value: "Updated note" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
+    expect(updateMut.mutateAsync.mock.calls[0][0].input.description).toBe("Updated note");
+    eventForId = () => editEvent;
+  });
+
+  it("shows a BYDAY rule as a custom repeat and sends it back unchanged on a title edit", async () => {
+    eventForId = () => weekdayEvent;
+    updateMut.mutateAsync.mockClear();
+    render(<EventModal eventId="w1" onClose={() => {}} />);
+    // Repeats is on, shown as the kept custom rule, not the simple editor.
+    expect(screen.getByRole("checkbox", { name: /repeats/i })).toBeChecked();
+    expect(screen.getByText(/custom repeat \(from google\)/i)).toBeInTheDocument();
+    expect(screen.getByText("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/frequency/i)).not.toBeInTheDocument();
+
+    // Editing only the title still sends the original rrule and the kept description.
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: "Renamed standup" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
+    const { input } = updateMut.mutateAsync.mock.calls[0][0];
+    expect(input.title).toBe("Renamed standup");
+    expect(input.rrule).toBe("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+    expect(input.description).toBe("From the engineering calendar");
+    eventForId = () => editEvent;
+  });
+
+  it("lets the user replace a custom rule with the simple editor", async () => {
+    eventForId = () => weekdayEvent;
+    updateMut.mutateAsync.mockClear();
+    render(<EventModal eventId="w1" onClose={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /use the simple editor/i }));
+    // The structured controls appear and compose a plain rule on save.
+    expect(screen.getByLabelText(/frequency/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/frequency/i), { target: { value: "DAILY" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await vi.waitFor(() => expect(updateMut.mutateAsync).toHaveBeenCalled());
+    expect(updateMut.mutateAsync.mock.calls[0][0].input.rrule).toBe("FREQ=DAILY");
     eventForId = () => editEvent;
   });
 });

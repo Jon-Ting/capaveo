@@ -10,6 +10,21 @@ export class ApiError extends Error {
   }
 }
 
+// A 401 on these auth paths is expected (no/invalid cookie) and handled by the
+// caller as "logged out", so it must not trigger the expired-session redirect.
+const AUTH_PATHS = ["/auth/me", "/auth/login"];
+
+// Registered once by Providers. Fires when a data request gets a 401, i.e. the
+// cookie expired mid-session. Clears the session and sends the user to login.
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
+function notifyUnauthorized(path: string): void {
+  if (!AUTH_PATHS.some((p) => path.startsWith(p))) onUnauthorized?.();
+}
+
 /**
  * FastAPI's error `detail` as readable text, or null if it has none. A 422 sends
  * a list of pydantic errors: join their `msg`, dropping the "Value error, "
@@ -47,7 +62,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     },
   });
 
-  if (!res.ok) throw await errorFromResponse(res);
+  if (!res.ok) {
+    if (res.status === 401) notifyUnauthorized(path);
+    throw await errorFromResponse(res);
+  }
 
   if (res.status === 204) {
     return undefined as T;
@@ -64,14 +82,20 @@ export async function uploadFile<T>(path: string, file: File, fieldName = "file"
     credentials: "include",
     body: form, // let the browser set the multipart boundary
   });
-  if (!res.ok) throw await errorFromResponse(res);
+  if (!res.ok) {
+    if (res.status === 401) notifyUnauthorized(path);
+    throw await errorFromResponse(res);
+  }
   return res.json() as Promise<T>;
 }
 
 /** Download a file from the API (sends the auth cookie), triggering a browser save. */
 export async function downloadFile(path: string, filename: string): Promise<void> {
   const res = await fetch(`${API_URL}${path}`, { credentials: "include" });
-  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  if (!res.ok) {
+    if (res.status === 401) notifyUnauthorized(path);
+    throw new ApiError(res.status, res.statusText);
+  }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

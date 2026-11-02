@@ -3,8 +3,9 @@
 import { useState } from "react";
 
 import { ApiError } from "../lib/api";
-import { useCreateBudget, useDeleteBudget, useBudgets } from "../lib/budgets";
+import { useCreateBudget, useDeleteBudget, useUpdateBudget, useBudgets } from "../lib/budgets";
 import { useTags } from "../lib/events";
+import { formatEnergy, formatHours, formatMoney } from "../lib/format";
 import type { Budget, ResourceKey } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { QueryError } from "./QueryState";
@@ -15,10 +16,19 @@ const GRANULARITIES = ["day", "week", "month", "year"] as const;
 // Capitalize a select-option label while leaving its underlying value untouched.
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// Format a budget limit in the resource's own units: hours, signed energy, money.
+function formatLimit(resource: ResourceKey, amount: string): string {
+  const n = Number(amount);
+  if (resource === "time") return formatHours(n, { unit: true });
+  if (resource === "money") return formatMoney(n);
+  return formatEnergy(n);
+}
+
 export function BudgetManager() {
   const { data: budgets, isError: budgetsError, refetch: refetchBudgets } = useBudgets();
   const { data: tags } = useTags();
   const createBudget = useCreateBudget();
+  const updateBudget = useUpdateBudget();
   const deleteBudget = useDeleteBudget();
 
   const [resource, setResource] = useState<ResourceKey>("energy");
@@ -27,6 +37,9 @@ export function BudgetManager() {
   const [tagId, setTagId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Budget | null>(null);
+  // The budget currently being edited inline, and the limit typed into its field.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLimit, setEditLimit] = useState("");
 
   const tagName = (id: string | null) => tags?.find((t) => t.id === id)?.name ?? null;
 
@@ -47,6 +60,32 @@ export function BudgetManager() {
     }
   };
 
+  const startEdit = (b: Budget) => {
+    setError(null);
+    setEditingId(b.id);
+    setEditLimit(b.limit_amount);
+  };
+
+  // Save an inline edit: only the limit changes; scope stays fixed (the scope is
+  // the budget's identity, so changing it would be a different budget).
+  const saveEdit = async (b: Budget) => {
+    setError(null);
+    try {
+      await updateBudget.mutateAsync({
+        id: b.id,
+        input: {
+          resource_key: b.resource_key,
+          granularity: b.granularity,
+          limit_amount: editLimit,
+          tag_id: b.tag_id,
+        },
+      });
+      setEditingId(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update budget");
+    }
+  };
+
   const confirmRemove = async () => {
     if (!pendingDelete) return;
     setError(null);
@@ -60,14 +99,15 @@ export function BudgetManager() {
 
   const describe = (b: Budget) => {
     const scope = b.tag_id ? ` · ${tagName(b.tag_id) ?? "tag"}` : "";
-    return `${b.resource_key} ≤ ${b.limit_amount} / ${b.granularity}${scope}`;
+    return `${b.resource_key} ≤ ${formatLimit(b.resource_key, b.limit_amount)} / ${b.granularity}${scope}`;
   };
 
   return (
     <div className="card" style={{ marginTop: "1rem" }}>
       <h2 style={{ marginTop: 0 }}>Budgets</h2>
       <p style={{ color: "var(--muted)", marginTop: "-0.5rem" }}>
-        Set a ceiling per resource and period; the calendar and load chart flag periods that exceed it.
+        Set a ceiling per resource and period. The load chart flags any period over its budget; the
+        calendar marks breached days (daily budgets only).
       </p>
       <form onSubmit={add} className="row" style={{ alignItems: "flex-end" }}>
         <div style={{ flex: 1 }}>
@@ -134,10 +174,44 @@ export function BudgetManager() {
         <ul className="tag-manage-list">
           {(budgets ?? []).map((b) => (
             <li key={b.id}>
-              <span>{describe(b)}</span>
-              <button className="danger" onClick={() => setPendingDelete(b)}>
-                Delete
-              </button>
+              {editingId === b.id ? (
+                <>
+                  <span>
+                    {capitalize(b.resource_key)} ≤{" "}
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={editLimit}
+                      onChange={(e) => setEditLimit(e.target.value)}
+                      aria-label={`Limit for ${describe(b)}`}
+                      style={{ width: "6rem" }}
+                    />{" "}
+                    / {b.granularity}
+                    {b.tag_id ? ` · ${tagName(b.tag_id) ?? "tag"}` : ""}
+                  </span>
+                  <span className="row" style={{ gap: "0.5rem" }}>
+                    <button onClick={() => saveEdit(b)} disabled={updateBudget.isPending}>
+                      Save
+                    </button>
+                    <button className="secondary" onClick={() => setEditingId(null)}>
+                      Cancel
+                    </button>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>{describe(b)}</span>
+                  <span className="row" style={{ gap: "0.5rem" }}>
+                    <button className="secondary" onClick={() => startEdit(b)}>
+                      Edit
+                    </button>
+                    <button className="danger" onClick={() => setPendingDelete(b)}>
+                      Delete
+                    </button>
+                  </span>
+                </>
+              )}
             </li>
           ))}
         </ul>

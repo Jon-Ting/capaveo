@@ -26,6 +26,24 @@ describe("AuthForm submit", () => {
     );
   });
 
+  it("shows a notice banner when one is passed", () => {
+    render(
+      <AuthForm
+        title="Log in"
+        submitLabel="Go"
+        onSubmit={vi.fn()}
+        footer={null}
+        notice="Your session expired. Please log in again."
+      />
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/your session expired/i);
+  });
+
+  it("renders no notice banner by default", () => {
+    render(<AuthForm title="Log in" submitLabel="Go" onSubmit={vi.fn()} footer={null} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("shows the API error message on failure", async () => {
     const onSubmit = vi.fn().mockRejectedValue(new ApiError(401, "Invalid credentials"));
     render(

@@ -131,6 +131,15 @@ def reanchor_actuals(event: Event, tz: str) -> None:
     _move(event, lambda instant: moved[instant])
 
 
+def move_actuals_by_map(event: Event, moved: dict[datetime, datetime]) -> None:
+    """Move the event's actuals using a precomputed {old instant -> new instant} map.
+
+    Each actual's occurrence start must be a key in `moved`. Used when a series' start shifts
+    (task 3.5), where the mapping is computed once alongside the cancelled dates.
+    """
+    _move(event, lambda instant: moved[instant])
+
+
 def _require_occurrence(event: Event, occurrence_start: datetime) -> datetime:
     """Return the occurrence start as UTC, or raise if it isn't a live occurrence."""
     instant = as_utc(occurrence_start)

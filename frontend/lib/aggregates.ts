@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { api } from "./api";
 import type { AggregateBucket, ResourceKey } from "./types";
@@ -30,6 +30,9 @@ export function useAggregates(
       includeBreaches,
     ],
     queryFn: () => api.get<AggregateBucket[]>(`/aggregates?${q.toString()}`),
+    // Keep the previous window's buckets while the new window loads, so the
+    // calendar's intensity tints don't flash empty as the user pages around.
+    placeholderData: keepPreviousData,
   });
 }
 

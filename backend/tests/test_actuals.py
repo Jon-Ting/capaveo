@@ -123,13 +123,13 @@ def test_occurrences_after_the_dst_change_take_their_own_actual(sydney_client: A
 
 def test_put_replaces_the_occurrence_actuals(sydney_client: Any) -> None:
     eid = _create(sydney_client, SERIES)
-    assert _logged(_put(sydney_client, eid, MAR_16, energy="6", money="10")) == {
-        "energy": Decimal("6"),
+    assert _logged(_put(sydney_client, eid, MAR_16, energy="3", money="10")) == {
+        "energy": Decimal("3"),
         "money": Decimal("10"),
     }
     # A resource left out is cleared; the other one is updated.
-    assert _logged(_put(sydney_client, eid, MAR_16, energy="7")) == {"energy": Decimal("7")}
-    assert _logged(_get(sydney_client, eid, MAR_16)) == {"energy": Decimal("7")}
+    assert _logged(_put(sydney_client, eid, MAR_16, energy="4")) == {"energy": Decimal("4")}
+    assert _logged(_get(sydney_client, eid, MAR_16)) == {"energy": Decimal("4")}
     assert _logged(_put(sydney_client, eid, MAR_16)) == {}
 
 
@@ -175,6 +175,11 @@ def test_amounts_are_validated(sydney_client: Any) -> None:
     eid = _create(sydney_client, SERIES)
     assert _logged(_put(sydney_client, eid, MAR_16, energy="-2")) == {"energy": Decimal("-2")}
     assert _put(sydney_client, eid, MAR_16, money="-1").status_code == 422
+    # Actual energy is on the same fixed -5..+5 scale as an estimate (D2).
+    assert _logged(_put(sydney_client, eid, MAR_16, energy="-5")) == {"energy": Decimal("-5")}
+    assert _logged(_put(sydney_client, eid, MAR_16, energy="5")) == {"energy": Decimal("5")}
+    assert _put(sydney_client, eid, MAR_16, energy="6").status_code == 422
+    assert _put(sydney_client, eid, MAR_16, energy="-5.5").status_code == 422
     assert _put(sydney_client, eid, MAR_16, time="1").status_code == 422
     duplicate = sydney_client.put(
         f"/events/{eid}/actuals",
@@ -252,13 +257,12 @@ def test_a_zone_change_moves_series_actuals_with_the_occurrences(sydney_client: 
     assert Decimal(_weeks(sydney_client)["2026-04-13"]["actual"]["energy"]) == Decimal("4")
 
 
-def test_moving_a_series_start_keeps_its_actuals_stored_but_uncounted(
-    sydney_client: Any, db: Any
-) -> None:
-    """Shifting them with the series, like its cancelled dates, is left to task 3.5."""
+def test_moving_a_series_start_shifts_its_actuals_with_it(sydney_client: Any, db: Any) -> None:
+    """Task 3.5: a start move (same rule) carries the actuals onto the new occurrences."""
     eid = _create(sydney_client, SERIES)
     _put(sydney_client, eid, MAR_16, energy="4")
 
+    # Move the whole series one hour later (same Mondays, 10:00 local).
     sydney_client.put(
         f"/events/{eid}",
         json={
@@ -268,8 +272,16 @@ def test_moving_a_series_start_keeps_its_actuals_stored_but_uncounted(
         },
     )
 
-    assert all(w["actual"]["energy"] is None for w in _weeks(sydney_client).values())
+    mar_16_10am = "2026-03-15T23:00:00Z"  # Mon 16 Mar 10:00 AEDT
+    # The actual followed its occurrence to the new 10:00 slot and still counts.
+    assert _logged(_get(sydney_client, eid, mar_16_10am)) == {"energy": Decimal("4")}
+    counted = {k: v for k, v in _weeks(sydney_client).items() if v["actual"]["energy"] is not None}
+    assert {k: Decimal(v["actual"]["energy"]) for k, v in counted.items()} == {
+        "2026-03-16": Decimal("4")
+    }
     assert _stored(db) == 1
+    # The old 09:00 instant is no longer a live occurrence.
+    assert _get(sydney_client, eid, MAR_16).status_code == 422
 
 
 def test_deleting_an_event_deletes_its_actuals(sydney_client: Any, db: Any) -> None:

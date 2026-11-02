@@ -109,15 +109,17 @@ def test_occurrences_require_auth(client) -> None:
     assert resp.status_code == 401
 
 
-def test_updating_rrule_clears_exdates(auth_client) -> None:
+def test_updating_rrule_clears_exdates_once_confirmed(auth_client) -> None:
     eid = auth_client.post("/events", json=WEEKLY_EVENT).json()["id"]
     auth_client.post(
         f"/events/{eid}/cancel-occurrence",
         json={"occurrence_start": "2026-01-12T09:00:00+00:00"},
     )
-    # Change the rule; stale exdates should be cleared, so Jan 12 returns.
     updated = {**WEEKLY_EVENT, "rrule": "FREQ=DAILY;COUNT=2"}
-    auth_client.put(f"/events/{eid}", json=updated)
+    # A rule change has no clean mapping for the cancelled date, so it must be confirmed (3.5).
+    assert auth_client.put(f"/events/{eid}", json=updated).status_code == 409
+    # Confirmed: the stale exdates are cleared, so Jan 12 returns.
+    auth_client.put(f"/events/{eid}?drop_series_edits=true", json=updated)
     resp = auth_client.get(
         "/events/occurrences",
         params={"start": "2026-01-01T00:00:00+00:00", "end": "2026-01-31T00:00:00+00:00"},

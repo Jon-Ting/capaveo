@@ -20,6 +20,7 @@ from app.schemas.event import (
 )
 from app.services.occurrence_actuals import (
     actuals_by_occurrence,
+    move_actuals_by_map,
     move_single_event_actuals,
     reanchor_actuals,
 )
@@ -30,12 +31,21 @@ from app.services.recurrence import (
     parse_exdates,
     reanchor_exdates,
     serialize_exdates,
+    shift_instants,
     validate_rrule,
 )
+from app.services.tag_defaults import apply_tag_defaults
 
 
 class ValidationError(Exception):
     """Raised for user-correctable input problems (mapped to HTTP 400)."""
+
+
+class ConfirmRequiredError(Exception):
+    """Raised when an edit would drop a series' cancelled dates/actuals (mapped to HTTP 409).
+
+    The caller can retry with ``drop_series_edits=True`` to proceed.
+    """
 
 
 def _validated_rrule(rrule: str | None, dtstart) -> str | None:
@@ -94,39 +104,130 @@ def create_event(
     _apply_costs(db, event, payload.costs)
     event.tags = _resolve_tags(db, user_id, payload.tag_ids)
     db.add(event)
+    apply_tag_defaults(db, event)
     db.commit()
     db.refresh(event)
     return event
 
 
-def update_event(db: Session, event: Event, payload: EventUpdate) -> Event:
-    """Replace mutable fields, costs, and tags on an existing event (an omitted tz is kept)."""
-    new_rrule = _validated_rrule(payload.rrule, payload.start_at)
-    new_tz = payload.tz or event.tz
-    # Cancelled-occurrence dates only make sense against the original rule/start.
-    if new_rrule != event.rrule or payload.start_at != event.start_at:
-        event.exdates = None
-        if event.rrule is None and new_rrule is None:
-            # A one-off event's only occurrence is its start, so its actuals go with it.
-            # A series' actuals stay at their old instants (no longer counted), like the
-            # cancelled dates this drops; shifting both with the series is task 3.5.
-            move_single_event_actuals(event, payload.start_at)
-    elif new_rrule is not None and new_tz != event.tz:
-        # Same series in another zone: its occurrences move, so its cancelled dates and
-        # logged actuals move too.
-        event.exdates = reanchor_exdates(
-            dtstart=event.start_at, rrule=new_rrule, exdates=event.exdates, tz=new_tz
+def _move_series_edits(
+    event: Event,
+    *,
+    new_start,
+    new_rrule: str | None,
+    new_tz: str,
+    drop_series_edits: bool,
+) -> None:
+    """Move or drop a series' cancelled dates and actuals when its start/rule/tz changes.
+
+    - Start moved, rule unchanged: shift both onto the new occurrences (lossless).
+    - Rule changed: there's no reliable mapping, so ask (ConfirmRequiredError) before dropping
+      them, unless the caller confirmed with ``drop_series_edits``.
+    - Only the tz changed on an unchanged series: re-anchor both to the re-zoned occurrences.
+    - A one-off event (no rule, before and after): its single actual follows its start.
+    """
+    rule_changed = new_rrule != event.rrule
+    start_changed = new_start != event.start_at
+
+    if not rule_changed and not start_changed:
+        if new_rrule is not None and new_tz != event.tz:
+            # Same series in another zone: its occurrences move, so its cancelled dates and
+            # logged actuals move too.
+            event.exdates = reanchor_exdates(
+                dtstart=event.start_at, rrule=new_rrule, exdates=event.exdates, tz=new_tz
+            )
+            reanchor_actuals(event, new_tz)
+        return
+
+    if event.rrule is None and new_rrule is None:
+        # A one-off event's only occurrence is its start, so its actuals go with it.
+        move_single_event_actuals(event, new_start)
+        return
+
+    # From here the event is (or was) a series. If nothing is cancelled or logged, there's
+    # nothing to preserve.
+    has_edits = bool(parse_exdates(event.exdates)) or bool(event.actuals)
+
+    if not rule_changed:
+        # Start moved, same rule: every occurrence shifts by the same step, so cancelled dates
+        # and actuals follow their occurrences.
+        instants = parse_exdates(event.exdates) | {
+            as_utc(a.occurrence_start) for a in event.actuals
+        }
+        moved = (
+            shift_instants(
+                old_start=event.start_at,
+                new_start=new_start,
+                new_rrule=new_rrule,
+                instants=instants,
+                tz=new_tz,
+            )
+            if instants
+            else {}
         )
-        reanchor_actuals(event, new_tz)
-    event.title = payload.title
-    event.description = payload.description
-    event.start_at = payload.start_at
-    event.end_at = payload.end_at
-    event.all_day = payload.all_day
+        if moved is None:
+            # A shifted date fell off the new series (an irregular rule); ask before dropping.
+            if not drop_series_edits:
+                raise ConfirmRequiredError(
+                    "Moving the start would drop this series' cancelled dates"
+                )
+            event.exdates = None
+            return
+        event.exdates = serialize_exdates({moved[d] for d in parse_exdates(event.exdates)})
+        move_actuals_by_map(event, moved)
+        return
+
+    # The rule changed: occurrences land on new dates with no reliable mapping.
+    if has_edits and not drop_series_edits:
+        raise ConfirmRequiredError(
+            "Changing the repeat rule would drop this series' cancelled dates"
+        )
+    # Confirmed, or nothing to preserve: drop the cancelled dates. Actuals stay stored at their
+    # old instants (they stop counting) rather than being guessed onto new occurrences.
+    event.exdates = None
+
+
+def update_event(
+    db: Session, event: Event, payload: EventUpdate, *, drop_series_edits: bool = False
+) -> Event:
+    """Apply only the fields the client sent; omitted fields keep their stored value.
+
+    Which fields were sent is read from ``model_fields_set``, so an omitted field is left
+    unchanged while an explicit ``null`` (e.g. ``description``/``rrule``) still clears it.
+    """
+    sent = payload.model_fields_set
+    # Effective values: the sent value where present, otherwise the stored one. These drive
+    # cross-field validation and the EXDATE/actuals bookkeeping below.
+    new_start = payload.start_at if "start_at" in sent else event.start_at
+    new_end = payload.end_at if "end_at" in sent else event.end_at
+    new_tz = payload.tz if ("tz" in sent and payload.tz is not None) else event.tz
+    new_rrule = payload.rrule if "rrule" in sent else event.rrule
+    if new_end < new_start:
+        raise ValidationError("end_at must be on or after start_at")
+    new_rrule = _validated_rrule(new_rrule, new_start)
+
+    _move_series_edits(
+        event,
+        new_start=new_start,
+        new_rrule=new_rrule,
+        new_tz=new_tz,
+        drop_series_edits=drop_series_edits,
+    )
+
+    if "title" in sent and payload.title is not None:
+        event.title = payload.title
+    if "description" in sent:
+        event.description = payload.description
+    event.start_at = new_start
+    event.end_at = new_end
+    if "all_day" in sent and payload.all_day is not None:
+        event.all_day = payload.all_day
     event.tz = new_tz
     event.rrule = new_rrule
-    _apply_costs(db, event, payload.costs)
-    event.tags = _resolve_tags(db, event.user_id, payload.tag_ids)
+    if "costs" in sent and payload.costs is not None:
+        _apply_costs(db, event, payload.costs)
+    if "tag_ids" in sent and payload.tag_ids is not None:
+        event.tags = _resolve_tags(db, event.user_id, payload.tag_ids)
     db.commit()
     db.refresh(event)
     return event

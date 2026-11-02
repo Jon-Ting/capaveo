@@ -2,92 +2,81 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
-// Preset spans for the shared window, measured in whole months. Panels read a
-// single [start, end) window from here so every analytics surface shows the same
-// period; prev/next shift the window by its own span so navigation feels natural.
-export type RangeSpan = 1 | 3 | 6 | 12;
-
-export const RANGE_SPANS: { label: string; value: RangeSpan }[] = [
-  { label: "1 month", value: 1 },
-  { label: "3 months", value: 3 },
-  { label: "6 months", value: 6 },
-  { label: "1 year", value: 12 },
-];
+// The single shared window every analytics panel reads, so all surfaces show the
+// same period. The calendar is the one control that moves it: its current view
+// period (FullCalendar's view.currentStart / currentEnd — the month/week/day the
+// user is looking at, not the padded grid) drives this window via setWindow. The
+// panels just display the window and its dates; they don't move it themselves.
 
 export interface DateRange {
   /** ISO start of the window (inclusive). */
   start: string;
   /** ISO end of the window (exclusive). */
   end: string;
-  /** Span of the window in whole months. */
-  span: RangeSpan;
 }
 
 export interface DateRangeContextValue extends DateRange {
-  /** Shift the window one span earlier. */
-  prev: () => void;
-  /** Shift the window one span later. */
-  next: () => void;
-  /** Jump the window to the span containing today. */
-  today: () => void;
-  /** Change the span (keeps the current anchor month). */
-  setSpan: (span: RangeSpan) => void;
-  /** Set the window directly (e.g. driven by the calendar's visible range). */
+  /**
+   * Set the window directly from the calendar's current view period. Takes the
+   * [currentStart, currentEnd) of the visible view (not the padded grid), so the
+   * panels report on exactly the period shown in the calendar.
+   */
   setWindow: (start: string, end: string) => void;
 }
 
-// Anchor = first day of the window's starting month. The window covers `span`
-// whole months from the anchor.
-function windowFor(anchor: Date, span: RangeSpan): DateRange {
-  const start = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-  const end = new Date(anchor.getFullYear(), anchor.getMonth() + span, 1);
-  return { start: start.toISOString(), end: end.toISOString(), span };
+const MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+// Default window: the current month, so "today" is always inside it whatever the
+// view length. The calendar overwrites this on its first datesSet.
+function defaultWindow(): DateRange {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), 1);
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  return { start: start.toISOString(), end: end.toISOString() };
 }
 
-const DEFAULT_SPAN: RangeSpan = 3;
-
-function defaultAnchor(): Date {
-  const now = new Date();
-  // Start one month back so the near past is visible alongside the forecast.
-  return new Date(now.getFullYear(), now.getMonth() - 1, 1);
+/**
+ * A human-readable label for a [start, end) window's inclusive date span, e.g.
+ * "1 Oct – 31 Dec 2026". `end` is exclusive, so the last day shown is end − 1 day.
+ * The year is only repeated on the start date when the two ends differ in year.
+ */
+export function formatRangeLabel(startISO: string, endISO: string): string {
+  const start = new Date(startISO);
+  // The window end is exclusive; the last covered day is the day before it.
+  const lastDay = new Date(new Date(endISO).getTime() - 24 * 60 * 60 * 1000);
+  const sameYear = start.getFullYear() === lastDay.getFullYear();
+  const startLabel = sameYear
+    ? `${start.getDate()} ${MONTHS[start.getMonth()]}`
+    : `${start.getDate()} ${MONTHS[start.getMonth()]} ${start.getFullYear()}`;
+  const endLabel = `${lastDay.getDate()} ${MONTHS[lastDay.getMonth()]} ${lastDay.getFullYear()}`;
+  return `${startLabel} \u2013 ${endLabel}`;
 }
 
 const DateRangeContext = createContext<DateRangeContextValue | null>(null);
 
 export function DateRangeProvider({ children }: { children: ReactNode }) {
-  const [anchor, setAnchor] = useState<Date>(defaultAnchor);
-  const [span, setSpanState] = useState<RangeSpan>(DEFAULT_SPAN);
+  const [win, setWin] = useState<DateRange>(defaultWindow);
 
-  const prev = useCallback(
-    () => setAnchor((a) => new Date(a.getFullYear(), a.getMonth() - span, 1)),
-    [span]
-  );
-  const next = useCallback(
-    () => setAnchor((a) => new Date(a.getFullYear(), a.getMonth() + span, 1)),
-    [span]
-  );
-  const today = useCallback(() => setAnchor(defaultAnchor()), []);
-  const setSpan = useCallback((s: RangeSpan) => setSpanState(s), []);
-  const setWindow = useCallback((start: string, _end: string) => {
-    const d = new Date(start);
-    setAnchor(new Date(d.getFullYear(), d.getMonth(), 1));
+  const setWindow = useCallback((start: string, end: string) => {
+    setWin({ start, end });
   }, []);
 
-  const value = useMemo<DateRangeContextValue>(() => {
-    const win = windowFor(anchor, span);
-    return { ...win, prev, next, today, setSpan, setWindow };
-  }, [anchor, span, prev, next, today, setSpan, setWindow]);
+  const value = useMemo<DateRangeContextValue>(
+    () => ({ ...win, setWindow }),
+    [win, setWindow]
+  );
 
   return <DateRangeContext.Provider value={value}>{children}</DateRangeContext.Provider>;
 }
 
 // Fallback used when a panel is rendered outside a provider (e.g. in isolation
-// tests). It yields a stable default window with no-op navigation so panels keep
+// tests). It yields a stable default window with a no-op setter so panels keep
 // working standalone.
 function fallbackValue(): DateRangeContextValue {
-  const win = windowFor(defaultAnchor(), DEFAULT_SPAN);
-  const noop = () => {};
-  return { ...win, prev: noop, next: noop, today: noop, setSpan: noop, setWindow: noop };
+  return { ...defaultWindow(), setWindow: () => {} };
 }
 
 export function useDateRange(): DateRangeContextValue {

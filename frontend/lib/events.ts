@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, uploadFile } from "./api";
 import type { EventModel, Occurrence, OccurrenceActuals, Tag } from "./types";
@@ -41,6 +41,9 @@ export function useOccurrences(startISO: string, endISO: string) {
       api.get<Occurrence[]>(
         `/events/occurrences?start=${encodeURIComponent(startISO)}&end=${encodeURIComponent(endISO)}`
       ),
+    // Keep showing the previous window's events while the new one loads, so
+    // paging the calendar never blanks it out (see CalendarView: it stays mounted).
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -68,11 +71,26 @@ export function useOccurrenceActuals(eventId: string | null, occurrenceStart?: s
   });
 }
 
-// Invalidate everything that depends on event data after a mutation.
-function invalidateEventData(qc: ReturnType<typeof useQueryClient>) {
-  qc.invalidateQueries({ queryKey: ["occurrences"] });
-  qc.invalidateQueries({ queryKey: ["aggregates"] });
-  qc.invalidateQueries({ queryKey: ["forecast"] });
+// Every panel that reads from events and/or tags. One mutation to any of them can
+// change the calendar, the aggregates and forecast, the people-load and calibration
+// panels, and the actuals. Shared by event, tag, sync and import mutations so none of
+// these panels go stale until a reload. Note: ["session"] is deliberately absent — a
+// data mutation must never evict the current user.
+const DEPENDENT_QUERY_KEYS = [
+  "occurrences",
+  "aggregates",
+  "forecast",
+  "tags",
+  "people-load",
+  "calibration",
+  "occurrence-actuals",
+] as const;
+
+// Invalidate every panel that depends on event or tag data after a mutation.
+export function invalidateEventData(qc: ReturnType<typeof useQueryClient>) {
+  for (const key of DEPENDENT_QUERY_KEYS) {
+    qc.invalidateQueries({ queryKey: [key] });
+  }
 }
 
 export function useCreateEvent() {
@@ -86,8 +104,21 @@ export function useCreateEvent() {
 export function useUpdateEvent() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: EventInput }) =>
-      api.put<EventModel>(`/events/${id}`, input),
+    // dropSeriesEdits confirms dropping a series' cancelled dates when a rule/start change
+    // can't carry them (the backend returns 409 until it's set).
+    mutationFn: ({
+      id,
+      input,
+      dropSeriesEdits,
+    }: {
+      id: string;
+      input: EventInput;
+      dropSeriesEdits?: boolean;
+    }) =>
+      api.put<EventModel>(
+        `/events/${id}${dropSeriesEdits ? "?drop_series_edits=true" : ""}`,
+        input
+      ),
     onSuccess: () => invalidateEventData(qc),
   });
 }
@@ -129,12 +160,7 @@ export function useSetOccurrenceActuals() {
         occurrence_start: occurrenceStart,
         actuals,
       }),
-    onSuccess: () => {
-      invalidateEventData(qc);
-      qc.invalidateQueries({ queryKey: ["occurrence-actuals"] });
-      // Calibration is built from logged actuals.
-      qc.invalidateQueries({ queryKey: ["calibration"] });
-    },
+    onSuccess: () => invalidateEventData(qc),
   });
 }
 
@@ -142,11 +168,7 @@ export function useImportEvents() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (file: File) => uploadFile<ImportSummary>("/events/import.csv", file),
-    onSuccess: () => {
-      invalidateEventData(qc);
-      // Import may create new tags.
-      qc.invalidateQueries({ queryKey: ["tags"] });
-    },
+    onSuccess: () => invalidateEventData(qc),
   });
 }
 
@@ -154,21 +176,15 @@ export interface TagInput {
   name: string;
   color?: string;
   kind?: string;
-}
-
-function invalidateTagData(qc: ReturnType<typeof useQueryClient>) {
-  qc.invalidateQueries({ queryKey: ["tags"] });
-  // Tag edits/deletes change how events display and aggregate.
-  qc.invalidateQueries({ queryKey: ["occurrences"] });
-  qc.invalidateQueries({ queryKey: ["aggregates"] });
-  qc.invalidateQueries({ queryKey: ["forecast"] });
+  default_energy?: string | null;
+  default_money?: string | null;
 }
 
 export function useCreateTag() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: TagInput) => api.post<Tag>("/tags", input),
-    onSuccess: () => invalidateTagData(qc),
+    onSuccess: () => invalidateEventData(qc),
   });
 }
 
@@ -177,7 +193,7 @@ export function useUpdateTag() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: TagInput }) =>
       api.put<Tag>(`/tags/${id}`, input),
-    onSuccess: () => invalidateTagData(qc),
+    onSuccess: () => invalidateEventData(qc),
   });
 }
 
@@ -185,6 +201,6 @@ export function useDeleteTag() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.del<void>(`/tags/${id}`),
-    onSuccess: () => invalidateTagData(qc),
+    onSuccess: () => invalidateEventData(qc),
   });
 }

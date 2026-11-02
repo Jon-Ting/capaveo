@@ -13,9 +13,10 @@ interface Props {
   onSubmit: (email: string, password: string) => Promise<void>;
   footer: React.ReactNode;
   mode?: "login" | "register";
+  notice?: string;
 }
 
-export function AuthForm({ title, submitLabel, onSubmit, footer, mode = "login" }: Props) {
+export function AuthForm({ title, submitLabel, onSubmit, footer, mode = "login", notice }: Props) {
   const isRegister = mode === "register";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -44,6 +45,11 @@ export function AuthForm({ title, submitLabel, onSubmit, footer, mode = "login" 
     <div className="auth-wrap">
       <div className="card">
         <h1 style={{ marginTop: 0 }}>{title}</h1>
+        {notice && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
         {/* Any edit to a field clears a stale error (change events bubble to the form). */}
         <form onSubmit={submit} onChange={() => setError(null)}>
           <label htmlFor="email">Email</label>
