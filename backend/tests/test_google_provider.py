@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from app.services.providers.base import ExternalEvent, ProviderError
+from app.services.providers.base import ExternalEvent, NotOrganizerError, ProviderError
 from app.services.providers.google import (
     GoogleCalendarProvider,
     _parse_event,
@@ -195,18 +195,107 @@ def test_upsert_create_posts_and_returns_id() -> None:
     assert ext_id == "created-1"
 
 
-def test_upsert_update_puts_to_existing_id() -> None:
+def test_upsert_update_patches_only_capaveo_fields() -> None:
+    """An update GETs the event (to check ownership) then PATCHes managed fields only.
+
+    A PATCH is a merge, so Google keeps attendees/location/conferencing/reminders;
+    the body must carry only what Capaveo owns and must not be a whole-resource PUT.
+    """
+    seen = {"get": False, "patch_body": None}
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/token"):
             return httpx.Response(200, json={"access_token": "ya29.access"})
-        assert request.method == "PUT"
+        if request.method == "GET":
+            seen["get"] = True
+            assert request.url.path.endswith("/events/existing-1")
+            return httpx.Response(200, json={"id": "existing-1", "organizer": {"self": True}})
+        assert request.method == "PATCH"
         assert request.url.path.endswith("/events/existing-1")
+        seen["patch_body"] = json.loads(request.content)
         return httpx.Response(200, json={"id": "existing-1"})
 
     ext_id = _provider(handler).upsert_event(
-        refresh_token="r", calendar_id="primary", external_uid="existing-1", event=_ext("Upd")
+        refresh_token="r",
+        calendar_id="primary",
+        external_uid="existing-1",
+        event=_ext("Upd", description="notes"),
     )
     assert ext_id == "existing-1"
+    assert seen["get"] is True
+    body = seen["patch_body"]
+    # Exactly the Capaveo-managed fields — nothing that would clear Google's own data.
+    assert set(body) == {"summary", "description", "start", "end"}
+    assert body["summary"] == "Upd"
+    assert body["description"] == "notes"
+
+
+def test_upsert_update_patch_includes_recurrence_when_present() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "ya29.access"})
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": "r1", "organizer": {"self": True}})
+        assert request.method == "PATCH"
+        body = json.loads(request.content)
+        assert body["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO"]
+        return httpx.Response(200, json={"id": "r1"})
+
+    _provider(handler).upsert_event(
+        refresh_token="r",
+        calendar_id="primary",
+        external_uid="r1",
+        event=_ext("Weekly", rrule="FREQ=WEEKLY;BYDAY=MO"),
+    )
+
+
+def test_upsert_update_skips_when_not_organizer() -> None:
+    """An event the user doesn't organize is skipped (no PATCH) via NotOrganizerError."""
+    seen = {"patched": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "ya29.access"})
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": "shared-1", "organizer": {"self": False}})
+        seen["patched"] = True  # should never be reached
+        return httpx.Response(200, json={"id": "shared-1"})
+
+    with pytest.raises(NotOrganizerError, match="not the organizer"):
+        _provider(handler).upsert_event(
+            refresh_token="r", calendar_id="primary", external_uid="shared-1", event=_ext("Upd")
+        )
+    assert seen["patched"] is False
+
+
+def test_upsert_update_skips_when_organizer_node_missing() -> None:
+    """A malformed/absent organizer node defaults to not-organizer (fail safe)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "ya29.access"})
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": "x"})  # no organizer node
+        return httpx.Response(200, json={"id": "x"})
+
+    with pytest.raises(NotOrganizerError):
+        _provider(handler).upsert_event(
+            refresh_token="r", calendar_id="primary", external_uid="x", event=_ext("Upd")
+        )
+
+
+def test_upsert_update_skips_when_event_gone() -> None:
+    """A 404 on the pre-PATCH GET is a skip, not a hard failure."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "ya29.access"})
+        return httpx.Response(404, json={"error": "not found"})
+
+    with pytest.raises(NotOrganizerError, match="no longer exists"):
+        _provider(handler).upsert_event(
+            refresh_token="r", calendar_id="primary", external_uid="gone", event=_ext("Upd")
+        )
 
 
 def test_delete_swallows_already_gone() -> None:
@@ -222,12 +311,25 @@ def test_delete_swallows_already_gone() -> None:
 # --- recurrence mapping ----------------------------------------------------
 
 
-def test_parse_recurrence_extracts_rrule_and_exdates() -> None:
+def test_parse_recurrence_extracts_rrule_and_utc_exdates() -> None:
+    """A UTC (…Z or TZID=UTC) EXDATE is stored as a UTC ISO instant."""
     rrule, exdates = _parse_recurrence(
         ["RRULE:FREQ=WEEKLY;BYDAY=MO", "EXDATE;TZID=UTC:20261005T090000,20261012T090000"]
     )
     assert rrule == "FREQ=WEEKLY;BYDAY=MO"
-    assert exdates == "20261005T090000,20261012T090000"
+    assert exdates == "2026-10-05T09:00:00+00:00,2026-10-12T09:00:00+00:00"
+
+
+def test_parse_recurrence_resolves_tzid_exdate_in_its_zone() -> None:
+    """A TZID EXDATE is read in its zone, not as UTC (the core 2.3 inbound fix)."""
+    _, exdates = _parse_recurrence(["EXDATE;TZID=Australia/Sydney:20261109T090000"])
+    # Sydney 09:00 on 9 Nov 2026 (AEDT, +11) is 22:00 on 8 Nov UTC.
+    assert exdates == "2026-11-08T22:00:00+00:00"
+
+
+def test_parse_recurrence_handles_zulu_exdate() -> None:
+    _, exdates = _parse_recurrence(["EXDATE:20261109T090000Z"])
+    assert exdates == "2026-11-09T09:00:00+00:00"
 
 
 def test_parse_recurrence_none() -> None:
@@ -235,10 +337,11 @@ def test_parse_recurrence_none() -> None:
 
 
 def test_recurrence_round_trips_through_google_payload() -> None:
-    ev = _ext("Weekly", rrule="FREQ=WEEKLY;BYDAY=MO", exdates="20261005T090000")
+    """Stored UTC-ISO EXDATEs emit as RFC 5545 basic UTC (…Z) and parse back."""
+    ev = _ext("Weekly", rrule="FREQ=WEEKLY;BYDAY=MO", exdates="2026-10-05T09:00:00+00:00")
     payload = _to_google(ev)
-    assert payload["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO", "EXDATE:20261005T090000"]
-    # And parsing a Google item with those lines recovers the same values.
+    assert payload["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO", "EXDATE:20261005T090000Z"]
+    # And parsing a Google item with those lines recovers the same UTC instant.
     item = {
         "id": "r1",
         "summary": "Weekly",
@@ -250,7 +353,131 @@ def test_recurrence_round_trips_through_google_payload() -> None:
     }
     parsed = _parse_event(item)
     assert parsed.rrule == "FREQ=WEEKLY;BYDAY=MO"
-    assert parsed.exdates == "20261005T090000"
+    assert parsed.exdates == "2026-10-05T09:00:00+00:00"
+
+
+# --- single-occurrence overrides -------------------------------------------
+
+
+def test_parse_cancelled_occurrence_carries_series_and_original_start() -> None:
+    """A cancelled instance keeps its recurringEventId and originalStartTime."""
+    item = {
+        "id": "series_20261109T090000",
+        "status": "cancelled",
+        "recurringEventId": "series-1",
+        "originalStartTime": {
+            "dateTime": "2026-11-09T09:00:00+11:00",
+            "timeZone": "Australia/Sydney",
+        },
+        "updated": "2026-11-01T00:00:00Z",
+    }
+    parsed = _parse_event(item)
+    assert parsed.deleted is True
+    assert parsed.recurring_event_uid == "series-1"
+    # Sydney 09:00 (AEDT) is 22:00 UTC the previous day.
+    assert parsed.original_start == datetime(2026, 11, 8, 22, 0, tzinfo=UTC)
+
+
+def test_parse_moved_occurrence_carries_series_original_and_new_start() -> None:
+    """A moved instance is confirmed, with the series, the old slot and its new time."""
+    item = {
+        "id": "series_20261109T090000",
+        "status": "confirmed",
+        "summary": "Standup (moved)",
+        "recurringEventId": "series-1",
+        "originalStartTime": {
+            "dateTime": "2026-11-09T09:00:00+11:00",
+            "timeZone": "Australia/Sydney",
+        },
+        "start": {"dateTime": "2026-11-09T14:00:00+11:00", "timeZone": "Australia/Sydney"},
+        "end": {"dateTime": "2026-11-09T15:00:00+11:00", "timeZone": "Australia/Sydney"},
+        "updated": "2026-11-01T00:00:00Z",
+    }
+    parsed = _parse_event(item)
+    assert parsed.deleted is False
+    assert parsed.recurring_event_uid == "series-1"
+    assert parsed.original_start == datetime(2026, 11, 8, 22, 0, tzinfo=UTC)
+    assert parsed.start_at == datetime(2026, 11, 9, 3, 0, tzinfo=UTC)  # 14:00 AEDT
+    assert parsed.tz == "Australia/Sydney"
+
+
+def test_parse_ordinary_event_has_no_override_fields() -> None:
+    parsed = _parse_event(_min_item("plain"))
+    assert parsed.recurring_event_uid is None
+    assert parsed.original_start is None
+
+
+# --- declined events -------------------------------------------------------
+
+
+def _attendee_item(response_status: str, *, is_self: bool = True) -> dict:
+    """A confirmed timed item carrying one attendee (the user) with a given status."""
+    item = _min_item("evt-att")
+    item["attendees"] = [{"responseStatus": response_status, "self": is_self}]
+    return item
+
+
+def test_declined_event_is_marked_deleted() -> None:
+    """A declined event is treated like a cancelled one so it isn't imported."""
+    parsed = _parse_event(_attendee_item("declined"))
+    assert parsed.deleted is True
+
+
+@pytest.mark.parametrize("status", ["accepted", "needsAction", "tentative"])
+def test_non_declined_response_is_not_deleted(status: str) -> None:
+    parsed = _parse_event(_attendee_item(status))
+    assert parsed.deleted is False
+
+
+def test_event_without_attendees_is_not_declined() -> None:
+    """A personal event (no attendees) is never read as declined."""
+    parsed = _parse_event(_min_item("solo"))
+    assert parsed.deleted is False
+
+
+def test_only_the_users_own_declined_response_counts() -> None:
+    """Someone else declining doesn't remove the event; only the self entry matters."""
+    item = _min_item("shared")
+    item["attendees"] = [
+        {"responseStatus": "declined", "self": False},
+        {"responseStatus": "accepted", "self": True},
+    ]
+    assert _parse_event(item).deleted is False
+
+
+def test_malformed_attendees_default_to_not_declined() -> None:
+    """Untrusted/odd shapes fall back to not-declined (fail safe)."""
+    item = _min_item("odd")
+    item["attendees"] = "not-a-list"
+    assert _parse_event(item).deleted is False
+
+
+def test_declined_instance_override_keeps_series_fields_and_is_deleted() -> None:
+    """A declined occurrence override flows through the cancelled-occurrence path."""
+    item = {
+        "id": "series_20261109T090000",
+        "status": "confirmed",
+        "recurringEventId": "series-1",
+        "originalStartTime": {
+            "dateTime": "2026-11-09T09:00:00+11:00",
+            "timeZone": "Australia/Sydney",
+        },
+        "attendees": [{"responseStatus": "declined", "self": True}],
+        "updated": "2026-11-01T00:00:00Z",
+    }
+    parsed = _parse_event(item)
+    assert parsed.deleted is True
+    assert parsed.recurring_event_uid == "series-1"
+    assert parsed.original_start == datetime(2026, 11, 8, 22, 0, tzinfo=UTC)
+
+
+def test_free_transparent_event_is_imported_unchanged() -> None:
+    """A "free" (transparent) event still counts: transparency doesn't filter it."""
+    item = _min_item("free-1")
+    item["transparency"] = "transparent"
+    parsed = _parse_event(item)
+    assert parsed.deleted is False
+    assert parsed.title == "free-1"
 
 
 def test_all_day_event_uses_date_fields() -> None:
@@ -331,11 +558,13 @@ def _min_item(uid: str) -> dict:
     }
 
 
-def _ext(title: str, *, all_day: bool = False, rrule=None, exdates=None) -> ExternalEvent:
+def _ext(
+    title: str, *, all_day: bool = False, rrule=None, exdates=None, description=None
+) -> ExternalEvent:
     return ExternalEvent(
         external_uid="local",
         title=title,
-        description=None,
+        description=description,
         start_at=datetime(2026, 10, 5, 9, 0, tzinfo=UTC),
         end_at=datetime(2026, 10, 5, 10, 0, tzinfo=UTC),
         all_day=all_day,

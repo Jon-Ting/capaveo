@@ -15,10 +15,30 @@ class ConnectionOut(BaseModel):
     provider: str
     external_account: str
     calendar_id: str
+    # Set when the user disconnected but kept their imported events; the row survives
+    # so a reconnect re-links. Null means connected.
+    disconnected_at: datetime | None = None
     last_synced_at: datetime | None = None
     last_sync_status: str | None = None
     last_sync_error: str | None = None
     last_error_at: datetime | None = None
+
+
+class SyncConfigOut(BaseModel):
+    """Non-secret sync capability flags for the frontend.
+
+    Exposes only whether a provider is configured, never any id/secret value.
+    """
+
+    google_configured: bool
+
+
+class ConnectStartIn(BaseModel):
+    """Options for beginning a connect flow."""
+
+    # Copy the user's existing local events to the provider on first connect. Off by
+    # default so a connect only imports unless the user opts in.
+    push_existing: bool = False
 
 
 class ConnectStartOut(BaseModel):

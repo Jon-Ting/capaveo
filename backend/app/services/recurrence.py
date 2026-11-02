@@ -53,6 +53,27 @@ def as_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
+def parse_ical_dt(value: str, tz: str = DEFAULT_ZONE) -> datetime:
+    """Parse an RFC 5545 date/date-time value into a UTC instant.
+
+    Handles `YYYYMMDDTHHMMSSZ` (UTC), floating `YYYYMMDDTHHMMSS` (read in `tz`) and
+    date-only `YYYYMMDD` (local midnight in `tz`). An unknown `tz` falls back to UTC.
+    """
+    value = value.strip()
+    if value.endswith("Z"):
+        return datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    if "T" in value:
+        naive = datetime.strptime(value, "%Y%m%dT%H%M%S")
+        return naive.replace(tzinfo=zone_info(tz)).astimezone(UTC)
+    naive = datetime.strptime(value, "%Y%m%d")
+    return naive.replace(tzinfo=zone_info(tz)).astimezone(UTC)
+
+
+def format_ical_utc(dt: datetime) -> str:
+    """Render a UTC instant as an RFC 5545 basic UTC date-time (`YYYYMMDDTHHMMSSZ`)."""
+    return as_utc(dt).strftime("%Y%m%dT%H%M%SZ")
+
+
 def _local_rule(rrule: str, dtstart: datetime, tz: str) -> RecurrenceRule | rruleset:
     """Build the rule with `dtstart` in zone `tz`, so it repeats at the same local time."""
     return rrulestr(rrule, dtstart=as_utc(dtstart).astimezone(zone_info(tz)))
@@ -120,6 +141,41 @@ def reanchor_exdates(*, dtstart: datetime, rrule: str, exdates: str | None, tz: 
         logger.warning("Kept cancelled dates of an unparseable rule unchanged")
         return exdates
     return serialize_exdates(set(moved.values()))
+
+
+def shift_instants(
+    *,
+    old_start: datetime,
+    new_start: datetime,
+    new_rrule: str,
+    instants: Iterable[datetime],
+    tz: str,
+) -> dict[datetime, datetime] | None:
+    """Shift each instant by the series-start delta and snap it onto the new series.
+
+    Used when a series' start moves but its rule is unchanged: every occurrence moves by the
+    same wall-clock step, so each cancelled date/actual follows its occurrence. Each instant is
+    shifted by ``new_start - old_start`` then snapped to the nearest occurrence of the new
+    series within 3 h (which absorbs any DST wobble). Returns None if any shifted instant lands
+    with no occurrence nearby (the shift isn't clean) or the rule can't be parsed.
+    """
+    try:
+        rule = _local_rule(new_rrule, new_start, tz)
+    except (ValueError, TypeError):
+        return None
+    delta = as_utc(new_start) - as_utc(old_start)
+    result: dict[datetime, datetime] = {}
+    for instant in map(as_utc, instants):
+        shifted = instant + delta
+        nearby = rule.between(
+            shifted - _MAX_REANCHOR_SHIFT, shifted + _MAX_REANCHOR_SHIFT, inc=True
+        )
+        nearest = min(nearby, key=lambda occ: abs(occ - shifted), default=None)
+        if nearest is None:
+            # The shifted date fell off the new series: this edit can't shift it cleanly.
+            return None
+        result[instant] = as_utc(nearest)
+    return result
 
 
 def last_started_occurrence(

@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:3000"
+    # Base URL of the frontend SPA. The OAuth callback redirects here (to the
+    # dashboard) so the user lands back in the app instead of on raw JSON.
+    frontend_url: str = "http://localhost:3000"
     # Deployment environment; "dev" relaxes prod-only safety checks.
     environment: str = "dev"
     # Override the auth-cookie Secure flag; None means "secure unless dev".
@@ -54,6 +57,11 @@ class Settings(BaseSettings):
     def is_dev(self) -> bool:
         """True when running in the local development environment."""
         return self.environment.lower() == "dev"
+
+    @property
+    def google_configured(self) -> bool:
+        """True when a Google OAuth client is configured (id + secret both set)."""
+        return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def auth_cookie_secure(self) -> bool:

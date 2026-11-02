@@ -11,8 +11,13 @@ from app.models.calendar_connection import CalendarConnection
 from app.models.event import Event
 from app.models.synced_event import SyncedEvent
 from app.models.user import User
-from app.services.providers.base import ChangeSet, ExternalEvent, ProviderError
-from app.services.sync import SyncError, sync_connection
+from app.services.providers.base import (
+    ChangeSet,
+    ExternalEvent,
+    ProviderError,
+    TokenRevokedError,
+)
+from app.services.sync import ReconnectRequiredError, SyncError, sync_connection
 
 START = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 END = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
@@ -41,13 +46,16 @@ def _outbound_enabled(monkeypatch):
 class _FakeProvider:
     """Serves inbound change sets and records outbound calls."""
 
-    def __init__(self, change_sets=None, *, fail_list=False, fail_upsert=False):
+    def __init__(
+        self, change_sets=None, *, fail_list=False, fail_upsert=False, revoke_upsert=False
+    ):
         self._queue = list(change_sets or [])
         self.upserts: list[tuple[str | None, str]] = []
         self.deletes: list[str] = []
         self._n = 0
         self._fail_list = fail_list
         self._fail_upsert = fail_upsert
+        self._revoke_upsert = revoke_upsert
 
     def list_changes(self, *, refresh_token, calendar_id, sync_token) -> ChangeSet:
         if self._fail_list:
@@ -57,6 +65,8 @@ class _FakeProvider:
         return ChangeSet(events=[], next_sync_token=sync_token)
 
     def upsert_event(self, *, refresh_token, calendar_id, external_uid, event) -> str:
+        if self._revoke_upsert:
+            raise TokenRevokedError("credential dead", status=401)
         if self._fail_upsert:
             raise ProviderError("upsert failed")
         self.upserts.append((external_uid, event.title))
@@ -97,6 +107,8 @@ def _conn(db) -> CalendarConnection:
         external_account="u@gmail.com",
         calendar_id="primary",
         encrypted_refresh_token=encrypt_token("1//refresh"),
+        # Conflict tests push new/edited local events; opt in to copying existing ones.
+        push_existing=True,
     )
     db.add(conn)
     db.flush()
@@ -246,21 +258,40 @@ def test_token_not_advanced_when_inbound_fails(db) -> None:
     assert conn.sync_token == "old-token"
 
 
-def test_token_not_advanced_when_outbound_fails(db) -> None:
+def test_token_not_advanced_when_outbound_credential_fails(db) -> None:
+    """A credential failure during push aborts the run, so the cursor stays put (2.5)."""
     conn = _conn(db)
     conn.sync_token = "old-token"
     db.flush()
-    # A new local event will be pushed outbound; make that push fail.
+    # A new local event will be pushed outbound; make that push hit a dead credential.
+    ev = Event(user_id=conn.user_id, title="New", start_at=START, end_at=END)
+    db.add(ev)
+    db.flush()
+    provider = _FakeProvider([ChangeSet(events=[], next_sync_token="tok-new")], revoke_upsert=True)
+
+    with pytest.raises(ReconnectRequiredError):
+        sync_connection(db, conn.user_id, conn, provider)
+
+    # Never advanced to "tok-new": the assignment is gated behind full success.
+    assert conn.sync_token == "old-token"
+
+
+def test_token_advances_when_one_outbound_event_is_skipped(db) -> None:
+    """A single bad (non-credential) push is skipped, not aborted, so the run commits (2.5)."""
+    conn = _conn(db)
+    conn.sync_token = "old-token"
+    db.flush()
     ev = Event(user_id=conn.user_id, title="New", start_at=START, end_at=END)
     db.add(ev)
     db.flush()
     provider = _FakeProvider([ChangeSet(events=[], next_sync_token="tok-new")], fail_upsert=True)
 
-    with pytest.raises(SyncError):
-        sync_connection(db, conn.user_id, conn, provider)
+    summary = sync_connection(db, conn.user_id, conn, provider)
 
-    # Never advanced to "tok-new": the assignment is gated behind full success.
-    assert conn.sync_token == "old-token"
+    # The bad event is a named skip, and the run still committed and advanced the cursor.
+    assert summary.outbound.skipped == 1
+    assert summary.outbound.errors == [("New", "couldn't be saved to the calendar")]
+    assert conn.sync_token == "tok-new"
 
 
 def test_sync_rejects_foreign_connection(db) -> None:

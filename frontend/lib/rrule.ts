@@ -52,13 +52,25 @@ export function composeRrule(rec: Recurrence | null): string | null {
   return parts.join(";");
 }
 
-/** Parse an RRULE string into structured form, or null if not recurring/unsupported. */
+// The only parts the structured editor can represent. A rule carrying anything else
+// (BYDAY, BYMONTHDAY, WKST, …) is "custom" and must be kept verbatim, not reduced.
+const EDITABLE_PARTS: readonly string[] = ["FREQ", "INTERVAL", "COUNT", "UNTIL"];
+
+/**
+ * Parse an RRULE into structured form, or null if not recurring or not representable
+ * by the simple editor. A rule with parts outside {FREQ, INTERVAL, COUNT, UNTIL} returns
+ * null so the caller keeps the original string rather than silently dropping them.
+ */
 export function parseRrule(rrule: string | null): Recurrence | null {
   if (!rrule) return null;
   const map = new Map<string, string>();
   for (const part of rrule.split(";")) {
     const [k, v] = part.split("=");
     if (k && v) map.set(k.trim().toUpperCase(), v.trim());
+  }
+  // A part the editor can't round-trip makes the whole rule custom.
+  for (const key of map.keys()) {
+    if (!EDITABLE_PARTS.includes(key)) return null;
   }
   const freqRaw = map.get("FREQ");
   if (!freqRaw || !isFreq(freqRaw.toUpperCase())) return null;

@@ -7,11 +7,14 @@ a later slice.
 
 import logging
 import uuid
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user
+from app.config import settings
 from app.db import get_db
 from app.models.calendar_connection import CalendarConnection
 from app.models.user import User
@@ -22,9 +25,11 @@ from app.repositories.calendar import (
 )
 from app.schemas.calendar_sync import (
     ConnectionOut,
+    ConnectStartIn,
     ConnectStartOut,
     DirectionSummary,
     OAuthCallbackIn,
+    SyncConfigOut,
     SyncErrorItem,
     SyncSummaryOut,
 )
@@ -38,6 +43,8 @@ from app.services.sync import (
     ReconnectRequiredError,
     SyncError,
     SyncSummary,
+    remove_connection_and_imports,
+    soft_disconnect,
     sync_connection,
 )
 
@@ -55,12 +62,35 @@ def get_google_provider() -> GoogleCalendarProvider:
     return GoogleCalendarProvider()
 
 
+def _dashboard_redirect(**params: str) -> RedirectResponse:
+    """Redirect the browser back to the dashboard, carrying a sync status param.
+
+    303 (See Other) so the browser issues a GET to the SPA rather than replaying
+    the OAuth redirect. Only non-secret status codes are placed in the query.
+    """
+    query = urlencode(params)
+    url = f"{settings.frontend_url}/dashboard"
+    if query:
+        url = f"{url}?{query}"
+    return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+
+
 def _get_owned_connection(db: Session, user: User, connection_id: uuid.UUID) -> CalendarConnection:
     """Fetch a connection owned by the user or raise 404 (never reveal others')."""
     conn = get_connection(db, user.id, connection_id)
     if conn is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connection not found")
     return conn
+
+
+@router.get("/config", response_model=SyncConfigOut)
+def sync_config(user: User = Depends(get_current_user)) -> SyncConfigOut:
+    """Report non-secret sync capability flags (whether Google is configured).
+
+    Lets the frontend hide the connect button when no OAuth client is set, so the
+    user never reaches Google's "Missing required parameter: client_id" page.
+    """
+    return SyncConfigOut(google_configured=settings.google_configured)
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
@@ -73,45 +103,49 @@ def list_all_connections(
 
 @router.post("/google/connect", response_model=ConnectStartOut)
 def google_connect(
+    options: ConnectStartIn = ConnectStartIn(),
     user: User = Depends(get_current_user),
     provider: GoogleCalendarProvider = Depends(get_google_provider),
 ) -> ConnectStartOut:
-    """Begin the Google OAuth flow: return the consent URL carrying signed state."""
-    state = issue_state(user.id, _PROVIDER)
+    """Begin the Google OAuth flow: return the consent URL carrying signed state.
+
+    The user's choice to copy existing events is encoded in the signed state so it
+    survives the Google round-trip and can't be tampered with in the callback.
+    """
+    state = issue_state(user.id, _PROVIDER, push_existing=options.push_existing)
     url = provider.build_authorization_url(state=state)
     return ConnectStartOut(authorization_url=url)
 
 
-@router.get("/google/callback", response_model=ConnectionOut)
+@router.get("/google/callback")
 def google_callback(
     code: str,
     state: str,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     provider: GoogleCalendarProvider = Depends(get_google_provider),
-) -> CalendarConnection:
-    """Complete OAuth: validate state, exchange the code, store an encrypted token."""
+) -> RedirectResponse:
+    """Complete OAuth, then send the browser back to the dashboard.
+
+    On success the user lands on `/dashboard?sync=connected`; on a bad state or a
+    provider failure, `/dashboard?sync=error&reason=<code>`. The reason is a short
+    non-secret code, never provider internals or token material.
+    """
     payload = OAuthCallbackIn(code=code, state=state)
     try:
-        state_user_id = verify_state(payload.state, _PROVIDER)
-    except OAuthStateError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OAuth state"
-        ) from exc
+        verified = verify_state(payload.state, _PROVIDER)
+    except OAuthStateError:
+        return _dashboard_redirect(sync="error", reason="invalid_state")
     # Defense in depth: the signed state must belong to the authenticated user.
-    if state_user_id != user.id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth state does not match user"
-        )
+    if verified.user_id != user.id:
+        return _dashboard_redirect(sync="error", reason="invalid_state")
 
     try:
         result = provider.exchange_code(code=payload.code)
-    except ProviderError as exc:
+    except ProviderError:
         # Never surface provider internals or token material.
         logger.warning("Google code exchange failed for user %s", user.id)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail="Failed to connect Google account"
-        ) from exc
+        return _dashboard_redirect(sync="error", reason="connect_failed")
 
     # Reconnect updates the existing row's token rather than duplicating.
     conn = find_connection_by_account(
@@ -125,27 +159,39 @@ def google_callback(
             external_account=result.external_account,
             calendar_id=_DEFAULT_CALENDAR_ID,
             encrypted_refresh_token=encrypted,
+            push_existing=verified.push_existing,
         )
         db.add(conn)
     else:
         conn.encrypted_refresh_token = encrypted
         # A fresh grant invalidates the old incremental cursor.
         conn.sync_token = None
+        # Reconnecting a soft-disconnected account: clear the flag and re-link via
+        # the surviving mappings on the next sync. Keep the original push_existing.
+        conn.disconnected_at = None
     db.commit()
-    db.refresh(conn)
-    return conn
+    return _dashboard_redirect(sync="connected")
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
 def disconnect(
     connection_id: uuid.UUID,
+    remove_events: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> None:
-    """Disconnect: delete the connection, its encrypted token, and its mappings."""
+    """Disconnect a calendar.
+
+    By default the connection is soft-disconnected: its encrypted token is cleared but
+    the row and its event mappings survive, so reconnecting the same account re-links
+    the imported events instead of duplicating them. With `remove_events=true` the
+    events imported through this connection are deleted and the connection row with it.
+    """
     conn = _get_owned_connection(db, user, connection_id)
-    # SyncedEvent rows cascade via the relationship / FK ondelete.
-    db.delete(conn)
+    if remove_events:
+        remove_connection_and_imports(db, conn)
+    else:
+        soft_disconnect(db, conn)
     db.commit()
 
 

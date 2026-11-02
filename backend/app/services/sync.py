@@ -27,6 +27,7 @@ from app.models.calendar_connection import (
 from app.models.event import Event
 from app.models.synced_event import SyncedEvent
 from app.repositories.calendar import (
+    event_has_external_origin_elsewhere,
     get_synced_event,
     get_synced_event_for_local,
     list_synced_events,
@@ -37,10 +38,18 @@ from app.services.occurrence_actuals import move_single_event_actuals
 from app.services.providers.base import (
     CalendarProvider,
     ExternalEvent,
+    NotOrganizerError,
     ProviderError,
     TokenRevokedError,
 )
-from app.services.recurrence import RecurrenceError, as_utc, validate_rrule
+from app.services.recurrence import (
+    RecurrenceError,
+    as_utc,
+    parse_exdates,
+    serialize_exdates,
+    validate_rrule,
+)
+from app.services.tag_defaults import apply_tag_defaults
 from app.services.timezones import DEFAULT_ZONE, is_valid_zone
 
 logger = logging.getLogger(__name__)
@@ -165,6 +174,10 @@ def _reconcile_inbound(
     result: DirectionResult,
 ) -> None:
     """Apply a single external change (create/update/delete) to the local store."""
+    if ext.recurring_event_uid is not None:
+        _reconcile_instance_override(db, connection, ext, result)
+        return
+
     mapping = get_synced_event(db, connection.id, ext.external_uid)
 
     if ext.deleted:
@@ -181,6 +194,66 @@ def _reconcile_inbound(
         _create_from_external(db, connection, ext, result)
     else:
         _update_from_external(db, mapping, ext, result)
+
+
+def _reconcile_instance_override(
+    db: Session,
+    connection: CalendarConnection,
+    ext: ExternalEvent,
+    result: DirectionResult,
+) -> None:
+    """Apply a single-occurrence change: cancel adds an EXDATE; a move adds one + an override.
+
+    Google models a changed instance as a separate resource pointing at its series via
+    `recurring_event_uid`, with `original_start` the occurrence it replaces. A cancelled
+    instance becomes an EXDATE on the series; a moved instance becomes an EXDATE plus a
+    standalone local event keyed by the instance's own id, so the date counts once.
+    """
+    if ext.original_start is None:
+        result.skip(ext.external_uid, "occurrence override missing its original start")
+        return
+
+    parent = get_synced_event(db, connection.id, ext.recurring_event_uid)
+    if parent is None or parent.event_id is None:
+        # The series isn't mapped yet (out-of-order delivery). Skip without advancing
+        # the instance's watermark so a later sync that has the series reprocesses it.
+        result.skip(ext.external_uid, "parent series not imported yet")
+        return
+
+    series = db.get(Event, parent.event_id)
+    if series is None:
+        result.skip(ext.external_uid, "parent series no longer exists")
+        return
+
+    _exclude_occurrence(series, ext.original_start)
+    db.flush()
+
+    mapping = get_synced_event(db, connection.id, ext.external_uid)
+    if ext.deleted:
+        # A cancelled occurrence: drop any standalone override we imported for it earlier.
+        if mapping is not None:
+            _handle_external_delete(db, mapping, result)
+        else:
+            result.updated += 1
+        return
+
+    # A moved occurrence: the standalone override is an ordinary one-off event.
+    try:
+        _validate_external(ext)
+    except SyncError as exc:
+        result.skip(ext.external_uid, str(exc))
+        return
+    if mapping is None:
+        _create_from_external(db, connection, ext, result)
+    else:
+        _update_from_external(db, mapping, ext, result)
+
+
+def _exclude_occurrence(series: Event, occurrence_start: datetime) -> None:
+    """Add a UTC-instant EXDATE to a series so the given occurrence is skipped."""
+    cancelled = parse_exdates(series.exdates)
+    cancelled.add(as_utc(occurrence_start))
+    series.exdates = serialize_exdates(cancelled)
 
 
 def _handle_external_delete(
@@ -208,8 +281,11 @@ def _create_from_external(
     """Create a new local event mirroring an external one, plus its mapping."""
     event = Event(user_id=connection.user_id)
     _apply_external_fields(event, ext)
-    # Imported events carry no resource costs; Time stays derived from duration.
+    # Imported events carry no resource costs and (today) no tags; Time stays derived from
+    # duration. Tag defaults are applied in the shared helper so that once a synced event
+    # carries tags, it seeds costs the same way a UI-created one does.
     db.add(event)
+    apply_tag_defaults(db, event)
     db.flush()  # assign event.id and updated_at
     mapping = SyncedEvent(
         connection_id=connection.id,
@@ -295,6 +371,12 @@ def _update_from_external(
 # --- Outbound (Capaveo -> external) ----------------------------------------
 
 
+def _event_ref(event: Event) -> str:
+    """Human-readable reference for a skipped event: its (untrusted) title, clamped."""
+    title = (event.title or "").strip()
+    return title[:_TITLE_MAX] if title else "(untitled event)"
+
+
 def _to_external(event: Event, external_uid: str | None) -> ExternalEvent:
     """Map a local event to the normalized ExternalEvent for a provider write."""
     return ExternalEvent(
@@ -363,12 +445,38 @@ def _push_local_deletes(
         except TokenRevokedError as exc:
             logger.warning("Outbound delete: credential revoked for connection %s", connection.id)
             raise ReconnectRequiredError("credential is no longer valid") from exc
-        except ProviderError as exc:
+        except ProviderError:
+            # One event the provider refuses to delete must not abort the whole run
+            # (and roll back the inbound pass). Skip it, name it, keep going; its
+            # mapping is left so the next sync retries the delete.
             logger.warning("Outbound delete failed for mapping %s", mapping.id)
-            result.skip(mapping.external_uid, "failed to delete external event")
-            raise SyncError("failed to delete external event") from exc
+            result.skip(mapping.external_uid, "couldn't be removed from the calendar")
+            continue
         db.delete(mapping)
         result.deleted += 1
+
+
+def _may_push_unmapped(
+    db: Session,
+    connection: CalendarConnection,
+    event: Event,
+    result: DirectionResult,
+) -> bool:
+    """Decide whether an unmapped local event may be pushed out through this connection.
+
+    Two gates protect the provider from unwanted writes (review remediation 2.4):
+    - an event imported through another connection is never echoed outward here, so a
+      second connected account can't receive the first account's events;
+    - a pre-existing local event is copied out only when the user opted in at connect
+      time (`push_existing`); otherwise the first sync stays import-only.
+    """
+    if event_has_external_origin_elsewhere(db, connection.id, event.id):
+        result.skip(str(event.id), "skipped: event belongs to another connection")
+        return False
+    if not connection.push_existing:
+        result.skip(str(event.id), "skipped: existing event not copied to the calendar")
+        return False
+    return True
 
 
 def _push_local_upserts(
@@ -388,6 +496,11 @@ def _push_local_upserts(
         if mapping is not None and not _local_changed(event, mapping):
             continue
 
+        if mapping is None and not _may_push_unmapped(db, connection, event, result):
+            # A pre-existing/private event the user didn't opt to copy, or an import
+            # owned by another connection. Leave it; never seed or leak it outward.
+            continue
+
         external_uid = mapping.external_uid if mapping else None
         try:
             new_uid = provider.upsert_event(
@@ -399,10 +512,19 @@ def _push_local_upserts(
         except TokenRevokedError as exc:
             logger.warning("Outbound upsert: credential revoked for connection %s", connection.id)
             raise ReconnectRequiredError("credential is no longer valid") from exc
-        except ProviderError as exc:
+        except NotOrganizerError:
+            # The user doesn't own this event on the provider; skip it and keep the
+            # run going (the mapping's stale watermark lets a later sync retry).
+            logger.info("Outbound upsert skipped: not organizer of event %s", event.id)
+            result.skip(_event_ref(event), "skipped: you are not the organizer of this event")
+            continue
+        except ProviderError:
+            # A single bad event (malformed field, transient provider error) must not
+            # abort the whole run and roll back the inbound pass. Skip it, name it by
+            # title, keep going; the stale watermark lets a later sync retry it.
             logger.warning("Outbound upsert failed for event %s", event.id)
-            result.skip(str(event.id), "failed to push event")
-            raise SyncError("failed to push event") from exc
+            result.skip(_event_ref(event), "couldn't be saved to the calendar")
+            continue
 
         if mapping is None:
             db.add(
@@ -445,6 +567,11 @@ def sync_connection(
         # Defense in depth; routers already scope to the owner.
         raise SyncError("connection does not belong to the user")
 
+    if connection.disconnected_at is not None:
+        # Soft-disconnected: the token was cleared but the mappings were kept so a
+        # reconnect re-links. It has no usable credential, so it can't sync.
+        raise ReconnectRequiredError("connection is disconnected; please reconnect")
+
     inbound = DirectionResult()
     outbound = DirectionResult()
     try:
@@ -469,6 +596,37 @@ def sync_connection(
     connection.last_sync_error = None
     db.commit()
     return SyncSummary(inbound=inbound, outbound=outbound)
+
+
+def soft_disconnect(db: Session, connection: CalendarConnection) -> None:
+    """Disconnect but keep imported events: clear the credential, preserve the links.
+
+    The row and its synced_events mappings survive with their external ids, so a later
+    reconnect of the same account re-links each imported event by uid instead of pushing
+    duplicates. Flushes; the caller commits.
+    """
+    connection.encrypted_refresh_token = b""
+    connection.sync_token = None
+    connection.disconnected_at = datetime.now(UTC)
+    db.flush()
+
+
+def remove_connection_and_imports(db: Session, connection: CalendarConnection) -> None:
+    """Disconnect and delete the events imported through this connection, then the row.
+
+    Only events this connection pulled in (origin='external' with a live local event) are
+    deleted; locally-originated events that were merely pushed through it are kept (their
+    mapping goes with the connection's cascade). Flushes; the caller commits.
+    """
+    for mapping in list(list_synced_events(db, connection.id)):
+        if mapping.origin == "external" and mapping.event_id is not None:
+            event = db.get(Event, mapping.event_id)
+            if event is not None:
+                db.delete(event)
+    db.flush()
+    # SyncedEvent rows cascade via the FK ondelete when the connection is removed.
+    db.delete(connection)
+    db.flush()
 
 
 def _record_failure(db: Session, connection: CalendarConnection, status: str, reason: str) -> None:

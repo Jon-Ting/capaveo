@@ -76,6 +76,13 @@ describe("parseRrule", () => {
   it("is case-insensitive on keys", () => {
     expect(parseRrule("freq=monthly;count=3")?.end).toEqual({ type: "count", count: 3 });
   });
+
+  it("returns null for rules the editor can't represent, so they are kept verbatim", () => {
+    // "Every weekday" and other parts outside FREQ/INTERVAL/COUNT/UNTIL.
+    expect(parseRrule("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")).toBeNull();
+    expect(parseRrule("FREQ=MONTHLY;BYMONTHDAY=15")).toBeNull();
+    expect(parseRrule("FREQ=WEEKLY;WKST=SU")).toBeNull();
+  });
 });
 
 describe("round trip", () => {

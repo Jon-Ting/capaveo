@@ -3,7 +3,15 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -28,6 +36,13 @@ class CalendarConnection(Base):
     encrypted_refresh_token: Mapped[bytes] = mapped_column(LargeBinary)
     # Provider incremental-sync cursor (Google nextSyncToken); null before first sync.
     sync_token: Mapped[str | None] = mapped_column(String(1024), default=None)
+    # Whether to copy the user's pre-existing local events to the provider on first
+    # connect. Off by default: a connect only imports unless the user opts in.
+    push_existing: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set when the user disconnects but keeps their imported events. The row and its
+    # synced_events mappings survive (external ids preserved) so reconnecting the same
+    # account re-links instead of duplicating; the refresh token is cleared on disconnect.
+    disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Outcome of the most recent sync run: "ok", "error", or "reconnect_required"
     # (the stored credential is dead — user must reconnect). Null before first sync.

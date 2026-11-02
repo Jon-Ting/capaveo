@@ -21,6 +21,10 @@ class TokenRevokedError(ProviderError):
     """The stored OAuth credential is dead (revoked/expired). The user must reconnect."""
 
 
+class NotOrganizerError(ProviderError):
+    """The user doesn't organize an event, so the sync skips (not aborts) the push."""
+
+
 @dataclass(frozen=True)
 class OAuthResult:
     """Outcome of an OAuth authorization-code exchange."""
@@ -49,6 +53,12 @@ class ExternalEvent:
     updated_at: datetime | None
     # True when the provider reports the event as deleted/cancelled.
     deleted: bool = False
+    # Set when this event is an override of one occurrence of a recurring series:
+    # the parent series' external uid and the UTC instant of the occurrence it
+    # replaces. `deleted` with these set is a cancelled occurrence; not-deleted is
+    # a moved/edited occurrence. Both None for ordinary events.
+    recurring_event_uid: str | None = None
+    original_start: datetime | None = None
 
 
 @dataclass

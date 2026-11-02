@@ -78,3 +78,19 @@ def list_synced_events(db: Session, connection_id: uuid.UUID) -> Sequence[Synced
     """Return all mappings for a connection."""
     stmt = select(SyncedEvent).where(SyncedEvent.connection_id == connection_id)
     return db.scalars(stmt).all()
+
+
+def event_has_external_origin_elsewhere(
+    db: Session, connection_id: uuid.UUID, event_id: uuid.UUID
+) -> bool:
+    """True when the event was imported (origin='external') through another connection.
+
+    Such an event belongs to that other connection and must never be pushed out through
+    this one, or a second connected account would receive the first account's events.
+    """
+    stmt = select(SyncedEvent.id).where(
+        SyncedEvent.event_id == event_id,
+        SyncedEvent.connection_id != connection_id,
+        SyncedEvent.origin == "external",
+    )
+    return db.scalars(stmt).first() is not None

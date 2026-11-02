@@ -46,10 +46,25 @@ def _set_outbound(monkeypatch, enabled: bool) -> None:
 
 
 class _FakeProvider:
-    def __init__(self, change_sets=None, *, fail_list=False, revoked=False):
+    def __init__(
+        self,
+        change_sets=None,
+        *,
+        fail_list=False,
+        revoked=False,
+        upsert_fail_titles=None,
+        upsert_revoke_titles=None,
+        delete_fail_uids=None,
+    ):
         self._queue = list(change_sets or [])
         self._fail_list = fail_list
         self._revoked = revoked
+        # Titles whose upsert raises a (non-credential) ProviderError -> expect a skip.
+        self._upsert_fail_titles = set(upsert_fail_titles or ())
+        # Titles whose upsert raises TokenRevokedError -> expect an abort.
+        self._upsert_revoke_titles = set(upsert_revoke_titles or ())
+        # External uids whose delete raises a ProviderError -> expect a skip.
+        self._delete_fail_uids = set(delete_fail_uids or ())
         self._n = 0
         # Every write the sync makes to the provider.
         self.upserts: list[tuple[str | None, str]] = []  # (external_uid, title)
@@ -65,11 +80,17 @@ class _FakeProvider:
         return ChangeSet(events=[], next_sync_token=sync_token)
 
     def upsert_event(self, *, refresh_token, calendar_id, external_uid, event) -> str:
+        if event.title in self._upsert_revoke_titles:
+            raise TokenRevokedError("credential dead", status=401)
+        if event.title in self._upsert_fail_titles:
+            raise ProviderError("provider rejected the event", status=400)
         self.upserts.append((external_uid, event.title))
         self._n += 1
         return external_uid or f"ext-{self._n}"
 
     def delete_event(self, *, refresh_token, calendar_id, external_uid) -> None:
+        if external_uid in self._delete_fail_uids:
+            raise ProviderError("provider rejected the delete", status=400)
         self.deletes.append(external_uid)
 
 
@@ -108,6 +129,8 @@ def _connection(db, user_id) -> CalendarConnection:
         external_account="u@gmail.com",
         calendar_id="primary",
         encrypted_refresh_token=encrypt_token("1//refresh"),
+        # The outbound-path tests here push pre-existing local events; opt in.
+        push_existing=True,
     )
     db.add(conn)
     db.commit()
@@ -346,3 +369,102 @@ def test_outbound_on_sync_pushes_the_same_changes(auth_client, db, monkeypatch) 
         (None, "LocalOnly"),
     ]
     assert provider.deletes == ["g-deleted"]
+
+
+# --- One bad event shouldn't stop a sync (review remediation 2.5) ----------
+
+
+def test_one_bad_push_skips_and_keeps_the_rest(auth_client, db, monkeypatch) -> None:
+    """A single failed upsert is skipped (named by title), not aborted; inbound survives."""
+    _set_outbound(monkeypatch, True)
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    db.add(Event(user_id=user.id, title="GoodEvent", start_at=START, end_at=END))
+    db.add(Event(user_id=user.id, title="BadEvent", start_at=START, end_at=END))
+    db.commit()
+    provider = _FakeProvider(
+        [ChangeSet(events=[_ext("g-1")], next_sync_token="tok-1")],
+        upsert_fail_titles={"BadEvent"},
+    )
+    _use_provider(provider)
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    # Inbound change was pulled and NOT rolled back by the bad outbound event.
+    assert body["inbound"]["created"] == 1
+    # The good event pushed; the bad one is a named skip, not a hard failure.
+    assert body["outbound"]["created"] == 1
+    assert body["outbound"]["skipped"] == 1
+    errors = body["outbound"]["errors"]
+    assert len(errors) == 1
+    assert errors[0]["ref"] == "BadEvent"
+    assert errors[0]["reason"] == "couldn't be saved to the calendar"
+    assert provider.upserts == [(None, "GoodEvent")]
+    # The run committed as a success and the cursor advanced.
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_OK
+    assert conn.sync_token == "tok-1"
+    # The inbound event really persisted.
+    titles = {e.title for e in db.scalars(select(Event).where(Event.user_id == user.id)).all()}
+    assert {"GoodEvent", "BadEvent", "Ext"} <= titles
+
+
+def test_failed_delete_skips_and_does_not_abort(auth_client, db, monkeypatch) -> None:
+    """A provider error deleting an external event is skipped, named, and the run succeeds."""
+    _set_outbound(monkeypatch, True)
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    # A tombstone: the local copy of an imported event was deleted; outbound should
+    # delete the external counterpart, but the provider refuses.
+    db.add(
+        SyncedEvent(connection_id=conn.id, event_id=None, external_uid="g-stuck", origin="external")
+    )
+    db.commit()
+    provider = _FakeProvider(
+        [ChangeSet(events=[], next_sync_token="tok-2")],
+        delete_fail_uids={"g-stuck"},
+    )
+    _use_provider(provider)
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+
+    assert resp.status_code == 200
+    outbound = resp.json()["outbound"]
+    assert outbound["deleted"] == 0
+    assert outbound["skipped"] == 1
+    assert outbound["errors"] == [
+        {"ref": "g-stuck", "reason": "couldn't be removed from the calendar"}
+    ]
+    assert provider.deletes == []
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_OK
+    # The mapping is kept so the next sync retries the delete.
+    assert (
+        db.scalars(select(SyncedEvent).where(SyncedEvent.external_uid == "g-stuck")).one_or_none()
+        is not None
+    )
+
+
+def test_revoked_token_on_push_still_aborts(auth_client, db, monkeypatch) -> None:
+    """A credential error during push aborts: inbound rolls back, cursor stays put."""
+    _set_outbound(monkeypatch, True)
+    user = _current_user(db)
+    conn = _connection(db, user.id)
+    db.add(Event(user_id=user.id, title="PushMe", start_at=START, end_at=END))
+    db.commit()
+    provider = _FakeProvider(
+        [ChangeSet(events=[_ext("g-1")], next_sync_token="tok-3")],
+        upsert_revoke_titles={"PushMe"},
+    )
+    _use_provider(provider)
+
+    resp = auth_client.post(f"/sync/connections/{conn.id}/sync")
+
+    assert resp.status_code == 409
+    db.refresh(conn)
+    assert conn.last_sync_status == SYNC_STATUS_RECONNECT_REQUIRED
+    # Inbound was rolled back and the cursor never advanced.
+    assert conn.sync_token is None
+    assert db.scalars(select(Event).where(Event.title == "Ext")).one_or_none() is None

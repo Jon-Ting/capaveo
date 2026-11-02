@@ -11,6 +11,7 @@ from app.services.recurrence import (
     parse_exdates,
     reanchor_exdates,
     serialize_exdates,
+    shift_instants,
     validate_rrule,
 )
 
@@ -217,5 +218,66 @@ def test_reanchor_exdates_moves_cancelled_dates_with_the_series() -> None:
 def test_reanchor_exdates_without_cancelled_dates_is_a_no_op() -> None:
     assert (
         reanchor_exdates(dtstart=_dt(2026, 1, 5), rrule="FREQ=DAILY", exdates=None, tz="UTC")
+        is None
+    )
+
+
+# --- shift_instants: a series' start moves, its cancelled dates/actuals follow ---
+
+
+def test_shift_instants_moves_cancelled_dates_by_the_start_delta() -> None:
+    """Moving a weekly series one day forward moves its cancelled occurrence one day too."""
+    old_start = _dt(2026, 1, 5)  # Monday
+    new_start = _dt(2026, 1, 6)  # Tuesday
+    cancelled = _dt(2026, 1, 19)  # the 3rd occurrence (Mon)
+    moved = shift_instants(
+        old_start=old_start,
+        new_start=new_start,
+        new_rrule="FREQ=WEEKLY",
+        instants=[cancelled],
+        tz="UTC",
+    )
+    assert moved == {cancelled: _dt(2026, 1, 20)}  # now the 3rd Tuesday occurrence
+
+
+def test_shift_instants_handles_a_dst_wobble_in_the_local_zone() -> None:
+    """Across a Sydney DST change the UTC step wobbles; the snap absorbs it."""
+    old_start = datetime(2026, 9, 28, 9, tzinfo=SYDNEY).astimezone(UTC)
+    new_start = datetime(2026, 9, 29, 9, tzinfo=SYDNEY).astimezone(UTC)  # +1 day, same wall time
+    # Cancel the 12 Oct (post-DST) Monday occurrence, as a UTC instant.
+    cancelled = datetime(2026, 10, 12, 9, tzinfo=SYDNEY).astimezone(UTC)
+    moved = shift_instants(
+        old_start=old_start,
+        new_start=new_start,
+        new_rrule="FREQ=WEEKLY",
+        instants=[cancelled],
+        tz="Australia/Sydney",
+    )
+    # It lands on the 13 Oct 09:00 Sydney occurrence of the shifted series.
+    expected = datetime(2026, 10, 13, 9, tzinfo=SYDNEY).astimezone(UTC)
+    assert moved == {cancelled: expected}
+
+
+def test_shift_instants_returns_none_when_a_date_falls_off_the_series() -> None:
+    """A big start jump can leave a cancelled date with no nearby new occurrence."""
+    moved = shift_instants(
+        old_start=_dt(2026, 1, 5),
+        new_start=_dt(2026, 6, 5),  # far away; weekly grid no longer aligns
+        new_rrule="FREQ=WEEKLY",
+        instants=[_dt(2026, 1, 19, 13)],  # an odd instant that won't snap
+        tz="UTC",
+    )
+    assert moved is None
+
+
+def test_shift_instants_returns_none_for_an_unparseable_rule() -> None:
+    assert (
+        shift_instants(
+            old_start=_dt(2026, 1, 5),
+            new_start=_dt(2026, 1, 6),
+            new_rrule="NOT-A-RULE",
+            instants=[_dt(2026, 1, 5)],
+            tz="UTC",
+        )
         is None
     )

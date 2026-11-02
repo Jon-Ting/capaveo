@@ -15,11 +15,12 @@ from app.config import settings
 from app.services.providers.base import (
     ChangeSet,
     ExternalEvent,
+    NotOrganizerError,
     OAuthResult,
     ProviderError,
     TokenRevokedError,
 )
-from app.services.recurrence import as_utc
+from app.services.recurrence import as_utc, format_ical_utc, parse_exdates, parse_ical_dt
 from app.services.timezones import zone_info
 
 logger = logging.getLogger(__name__)
@@ -139,18 +140,37 @@ class GoogleCalendarProvider:
         external_uid: str | None,
         event: ExternalEvent,
     ) -> str:
-        """Create (POST) or update (PUT) an external event; return its id."""
+        """Create (POST) a new event or PATCH an existing one; return its id.
+
+        An update is a PATCH of only Capaveo-managed fields so Google keeps the
+        attendees, location, conferencing and reminders it owns. Events the user
+        doesn't organize are skipped via NotOrganizerError rather than overwritten.
+        """
         access = self._access_token(refresh_token)
         payload = _to_google(event)
         base = f"{_API_BASE}/calendars/{calendar_id}/events"
         if external_uid:
-            body = self._request("PUT", f"{base}/{external_uid}", access, json=payload)
+            self._ensure_organizer(access, base, external_uid)
+            body = self._request("PATCH", f"{base}/{external_uid}", access, json=payload)
         else:
             body = self._request("POST", base, access, json=payload)
         new_id = body.get("id")
         if not new_id:
             raise ProviderError("Google did not return an event id")
         return new_id
+
+    def _ensure_organizer(self, access: str, base: str, external_uid: str) -> None:
+        """Skip (don't overwrite) an event the authenticated user doesn't organize."""
+        try:
+            existing = self._request("GET", f"{base}/{external_uid}", access)
+        except ProviderError as exc:
+            if exc.status == 404:
+                raise NotOrganizerError("event no longer exists on Google") from exc
+            raise
+        # Untrusted response: only trust an explicit organizer.self == true.
+        organizer = existing.get("organizer")
+        if not (isinstance(organizer, dict) and organizer.get("self") is True):
+            raise NotOrganizerError("user is not the organizer of this event")
 
     def delete_event(self, *, refresh_token: str, calendar_id: str, external_uid: str) -> None:
         """Delete an external event (idempotent: a 410/404 is treated as gone)."""
@@ -241,8 +261,20 @@ class GoogleCalendarProvider:
 
 
 def _parse_event(item: dict) -> ExternalEvent:
-    """Map a Google event resource into the normalized ExternalEvent."""
-    deleted = item.get("status") == "cancelled"
+    """Map a Google event resource into the normalized ExternalEvent.
+
+    An item carrying `recurringEventId` is a single-occurrence override of that
+    series; `originalStartTime` is the occurrence it replaces. A cancelled such
+    item is a cancelled occurrence; a confirmed one is a moved/edited occurrence.
+
+    An event the authenticated user has declined is treated like a cancelled one
+    (deleted): it won't be imported, and if it was imported before the user
+    declined it is removed. An event marked "free" (`transparency: transparent`)
+    still counts — free/busy transparency doesn't say the event is cost-free, and
+    Capaveo forecasts load, so free events are imported like any other.
+    """
+    deleted = item.get("status") == "cancelled" or _user_declined(item)
+    recurring_uid, original_start = _parse_instance_override(item)
     if deleted:
         # A cancelled item carries only id (+ maybe updated); no start/end to parse.
         updated = item.get("updated")
@@ -259,6 +291,8 @@ def _parse_event(item: dict) -> ExternalEvent:
             exdates=None,
             updated_at=as_utc(datetime.fromisoformat(updated)) if updated else None,
             deleted=True,
+            recurring_event_uid=recurring_uid,
+            original_start=original_start,
         )
     start_raw = item.get("start", {})
     end_raw = item.get("end", {})
@@ -283,7 +317,40 @@ def _parse_event(item: dict) -> ExternalEvent:
         exdates=exdates,
         updated_at=as_utc(datetime.fromisoformat(updated)) if updated else None,
         deleted=deleted,
+        recurring_event_uid=recurring_uid,
+        original_start=original_start,
     )
+
+
+def _user_declined(item: dict) -> bool:
+    """True when the authenticated user's own attendee entry is declined.
+
+    Untrusted input: trusts only an explicit `self == true` attendee whose
+    responseStatus is "declined", and defaults to not-declined otherwise.
+    """
+    attendees = item.get("attendees")
+    if not isinstance(attendees, list):
+        return False
+    for attendee in attendees:
+        if isinstance(attendee, dict) and attendee.get("self") is True:
+            return attendee.get("responseStatus") == "declined"
+    return False
+
+
+def _parse_instance_override(item: dict) -> tuple[str | None, datetime | None]:
+    """Extract (recurringEventId, originalStartTime as UTC) for a single-occurrence item."""
+    recurring_uid = item.get("recurringEventId")
+    if not recurring_uid:
+        return None, None
+    node = item.get("originalStartTime")
+    if not isinstance(node, dict):
+        return recurring_uid, None  # malformed; caller skips when original_start is None
+    tz = node.get("timeZone") or "UTC"
+    try:
+        original_start = _parse_dt(node, tz)
+    except ProviderError:
+        return recurring_uid, None
+    return recurring_uid, original_start
 
 
 def _parse_dt(node: dict, tz: str = "UTC") -> datetime:
@@ -301,20 +368,33 @@ def _parse_dt(node: dict, tz: str = "UTC") -> datetime:
 
 
 def _parse_recurrence(lines: list[str] | None) -> tuple[str | None, str | None]:
-    """Split Google's recurrence[] lines into a single RRULE + EXDATE string."""
+    """Split Google's recurrence[] lines into a single RRULE + UTC-ISO EXDATE string.
+
+    EXDATE values are resolved in their declared TZID (RFC 5545) and stored as UTC
+    instants, matching how Capaveo stores exdates, so a Sydney EXDATE lands on the
+    real occurrence instead of being misread as UTC.
+    """
     if not lines:
         return None, None
     rrule: str | None = None
-    exdate_parts: list[str] = []
+    exdate_instants: list[datetime] = []
     for line in lines:
         if line.startswith("RRULE:"):
             rrule = line[len("RRULE:") :]
         elif line.startswith("EXDATE"):
-            # EXDATE may carry params (EXDATE;TZID=...:...); keep the value after ':'.
-            _, _, value = line.partition(":")
-            exdate_parts.extend(p for p in value.split(",") if p)
-    exdates = ",".join(exdate_parts) if exdate_parts else None
+            params, _, value = line.partition(":")
+            tz = _tzid_param(params)
+            exdate_instants.extend(parse_ical_dt(p, tz) for p in value.split(",") if p.strip())
+    exdates = ",".join(dt.isoformat() for dt in exdate_instants) if exdate_instants else None
     return rrule, exdates
+
+
+def _tzid_param(params: str) -> str:
+    """Pull the TZID zone from an EXDATE prefix like `EXDATE;TZID=Australia/Sydney`."""
+    for part in params.split(";"):
+        if part.startswith("TZID="):
+            return part[len("TZID=") :]
+    return "UTC"
 
 
 def _to_google(event: ExternalEvent) -> dict:
@@ -336,7 +416,9 @@ def _to_google(event: ExternalEvent) -> dict:
     if event.rrule:
         recurrence.append(f"RRULE:{event.rrule}")
     if event.exdates:
-        recurrence.append(f"EXDATE:{event.exdates}")
+        # Stored EXDATEs are UTC instants; emit RFC 5545 basic UTC form (…Z).
+        exdate_values = ",".join(format_ical_utc(dt) for dt in sorted(parse_exdates(event.exdates)))
+        recurrence.append(f"EXDATE:{exdate_values}")
     if recurrence:
         payload["recurrence"] = recurrence
     return payload
