@@ -62,8 +62,12 @@ def upgrade() -> None:
     )
 
     # tags: per-tag default costs.
-    op.add_column("tags", sa.Column("default_energy", sa.Numeric(precision=12, scale=2), nullable=True))
-    op.add_column("tags", sa.Column("default_money", sa.Numeric(precision=12, scale=2), nullable=True))
+    op.add_column(
+        "tags", sa.Column("default_energy", sa.Numeric(precision=12, scale=2), nullable=True)
+    )
+    op.add_column(
+        "tags", sa.Column("default_money", sa.Numeric(precision=12, scale=2), nullable=True)
+    )
 
     # occurrence_actuals: actuals move from one value per event to one per occurrence.
     op.create_table(
